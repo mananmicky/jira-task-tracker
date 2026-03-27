@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/JiraTaskTracker.Core/JiraTaskTracker.Core.csproj" />
+    <Project Path="src/JiraTaskTracker.Infrastructure/JiraTaskTracker.Infrastructure.csproj" />
+    <Project Path="src/JiraTaskTracker.Web/JiraTaskTracker.Web.csproj" />
+  </Folder>
+</Solution>

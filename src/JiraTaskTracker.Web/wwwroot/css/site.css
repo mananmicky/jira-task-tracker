@@ -1,0 +1,100 @@
+html { font-size: 16px; }
+
+@media (min-width: 768px) {
+    html { font-size: 17px; }
+}
+
+body { margin-bottom: 0; }
+
+/* ── Sticky table header ── */
+.sticky-top { position: sticky; top: 0; z-index: 10; }
+
+/* ── Status row colors ── */
+tr.status-pending    { background-color: #fffde7 !important; }
+tr.status-inprogress { background-color: #dbeafe !important; }
+tr.status-moreinfo   { background-color: #f3e8ff !important; }
+tr.status-done       { background-color: #dcfce7 !important; }
+tr.status-failed     { background-color: #fee2e2 !important; }
+
+/* ── Status badge overrides ── */
+.status-badge { font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em; padding: 0.35em 0.7em; border-radius: 0.4rem; }
+.status-badge.status-pending    { background-color: #fef9c3 !important; color: #854d0e !important; border: 1px solid #fde047 !important; }
+.status-badge.status-inprogress { background-color: #dbeafe !important; color: #1e40af !important; border: 1px solid #93c5fd !important; }
+.status-badge.status-moreinfo   { background-color: #ede9fe !important; color: #6b21a8 !important; border: 1px solid #c4b5fd !important; }
+.status-badge.status-done       { background-color: #dcfce7 !important; color: #166534 !important; border: 1px solid #86efac !important; }
+.status-badge.status-failed     { background-color: #fee2e2 !important; color: #991b1b !important; border: 1px solid #fca5a5 !important; }
+.status-badge.status-selected   { background-color: #bfdbfe !important; color: #1e3a8a !important; border: 1px solid #60a5fa !important; }
+.status-badge.status-testing    { background-color: #fed7aa !important; color: #9a3412 !important; border: 1px solid #fb923c !important; }
+.status-badge.status-backlog    { background-color: #f1f5f9 !important; color: #475569 !important; border: 1px solid #94a3b8 !important; }
+
+tr.status-selected { background-color: #dbeafe !important; }
+tr.status-testing  { background-color: #ffedd5 !important; }
+tr.status-backlog  { background-color: #f8fafc !important; }
+
+/* ── Compact table inputs ── */
+#taskTable input.form-control-sm,
+#taskTable select.form-select-sm {
+    padding: 2px 6px;
+    font-size: 0.85rem;
+}
+
+/* ── Clipboard button ── */
+.copy-btn { }
+
+/* ── Card polish ── */
+.card { border-radius: 0.5rem; }
+.card-header { border-radius: 0.5rem 0.5rem 0 0 !important; }
+
+/* ── Navbar ── */
+.navbar { padding-top: 0.6rem; padding-bottom: 0.6rem; }
+.navbar-brand { font-size: 1.2rem; letter-spacing: 0.02em; color: #fff !important; }
+.navbar .nav-link {
+    font-size: 1rem;
+    font-weight: 600;
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.4rem;
+    transition: background-color 0.15s, color 0.15s;
+    color: #e2e8f0 !important;
+}
+.navbar .nav-link:hover { background-color: rgba(255,255,255,0.18); color: #fff !important; }
+.navbar .nav-link.active { font-weight: 700; background-color: rgba(255,255,255,0.22); color: #fff !important; }
+.navbar .nav-item + .nav-item { margin-left: 0.15rem; }
+
+/* ── Table responsive scroll ── */
+.table-responsive { max-height: calc(100vh - 200px); overflow-y: auto; }
+
+/* ── Issue type badges ── */
+.issue-type-badge                { font-size: .8rem; font-weight: 600; }
+.issue-type-bug                  { background-color: #fecaca; color: #7f1d1d; border: 1px solid #f87171; }
+.issue-type-story                { background-color: #bbf7d0; color: #14532d; border: 1px solid #4ade80; }
+.issue-type-task                 { background-color: #bfdbfe; color: #1e3a8a; border: 1px solid #60a5fa; }
+.issue-type-new-feature,
+.issue-type-feature              { background-color: #e9d5ff; color: #4c1d95; border: 1px solid #c084fc; }
+.issue-type-improvement          { background-color: #fef9c3; color: #713f12; border: 1px solid #facc15; }
+.issue-type-epic                 { background-color: #ede9fe; color: #3b0764; border: 1px solid #a78bfa; }
+.issue-type-sub-task,
+.issue-type-subtask              { background-color: #f1f5f9; color: #334155; border: 1px solid #94a3b8; }
+
+/* ── Selected-for-today row highlight ── */
+tr.row-selected { --bs-table-bg: #dbeafe; --bs-table-color: inherit; }
+tr.row-selected td { background-color: #dbeafe !important; }
+
+/* ── Sortable column headers ── */
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { background-color: #3d5f8f !important; }
+th.sortable .sort-icon { opacity: 0.5; font-size: .75rem; }
+th.sortable.asc  .sort-icon,
+th.sortable.desc .sort-icon { opacity: 1; }
+
+/* ── Soft table header (replaces table-dark) ── */
+.thead-soft th {
+    background-color: #4a6fa5 !important;
+    color: #fff !important;
+    font-weight: 600;
+    border-color: #3d5f8f !important;
+    font-size: 0.9rem;
+    padding: 0.6rem 0.75rem;
+}
+
+/* ── Version bold ── */
+.version-label { font-weight: 700; color: #1e40af; }

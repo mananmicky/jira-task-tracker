@@ -1,0 +1,196 @@
+@model JiraTaskTracker.Web.Models.ViewModels.TaskDetailViewModel
+@using JiraTaskTracker.Core.Models
+@{
+    ViewData["Title"] = $"Details – {Model.Task.JiraId}";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <a asp-action="Index" class="btn btn-sm btn-outline-secondary me-2">
+            <i class="bi bi-arrow-left me-1"></i>Back
+        </a>
+        <span class="fw-bold fs-5">@Model.Task.JiraId</span>
+        <span class="text-muted ms-2">@Model.Task.Title</span>
+    </div>
+    <a href="@Model.Task.JiraUrl" target="_blank" class="btn btn-sm btn-outline-primary">
+        <i class="bi bi-box-arrow-up-right me-1"></i>Open in Jira
+    </a>
+</div>
+
+<div class="row g-3">
+    <!-- Task Info Card -->
+    <div class="col-md-4">
+        <div class="card shadow-sm h-100">
+            <div class="card-header fw-semibold bg-primary text-white">
+                <i class="bi bi-info-circle me-2"></i>Task Info
+            </div>
+            <div class="card-body">
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Status</dt>
+                    <dd class="col-7"><span class="badge bg-secondary">@Model.Task.JiraStatus</span></dd>
+
+                    <dt class="col-5">Priority</dt>
+                    <dd class="col-7">@Model.Task.Priority</dd>
+
+                    <dt class="col-5">Branch</dt>
+                    <dd class="col-7">@(string.IsNullOrEmpty(Model.Task.BranchVersion) ? "—" : Model.Task.BranchVersion)</dd>
+
+                    <dt class="col-5">Time Logged</dt>
+                    <dd class="col-7">@Model.Task.TimeHours h @Model.Task.TimeMinutes m</dd>
+
+                    <dt class="col-5">Due Date</dt>
+                    <dd class="col-7">@(Model.Task.DueDate?.ToString("MM/dd/yyyy") ?? "—")</dd>
+
+                    <dt class="col-5">Created</dt>
+                    <dd class="col-7">@Model.Task.CreatedAt.ToLocalTime().ToString("MM/dd/yyyy")</dd>
+                </dl>
+
+                @if (!string.IsNullOrEmpty(Model.Task.BranchName))
+                {
+                    <hr class="my-2" />
+                    <label class="form-label small fw-semibold">Branch Name</label>
+                    <div class="d-flex gap-2 align-items-center">
+                        <code class="small flex-grow-1 text-break">@Model.Task.BranchName</code>
+                        <button class="btn btn-sm btn-outline-secondary copy-btn" data-copy="@Model.Task.BranchName">
+                            <i class="bi bi-clipboard"></i>
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Log Work Section -->
+    <div class="col-md-8">
+        <div class="card shadow-sm mb-3">
+            <div class="card-header fw-semibold bg-success text-white">
+                <i class="bi bi-journal-plus me-2"></i>Add Work Log
+            </div>
+            <div class="card-body">
+                <form asp-action="AddLog" method="post">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="TaskItemId" value="@Model.Task.Id" />
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label small">Note</label>
+                            <textarea name="Note" class="form-control form-control-sm" rows="2" placeholder="What did you do?"></textarea>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">Work Done</label>
+                            <textarea name="WorkDone" class="form-control form-control-sm" rows="2" placeholder="Progress details…"></textarea>
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label small">Hours</label>
+                            <input type="number" name="TimeHours" class="form-control form-control-sm" min="0" max="23" value="0" />
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label small">Minutes</label>
+                            <input type="number" name="TimeMinutes" class="form-control form-control-sm" min="0" max="59" value="0" />
+                        </div>
+                        <div class="col-6 d-flex align-items-end">
+                            <button type="submit" class="btn btn-success btn-sm w-100">
+                                <i class="bi bi-plus-circle me-1"></i>Save Log
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- AI Summary Section -->
+        <div class="card shadow-sm mb-3">
+            <div class="card-header fw-semibold bg-info text-white d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-stars me-2"></i>Copilot Summary</span>
+                <button class="btn btn-sm btn-light" id="generateSummaryBtn" data-task-id="@Model.Task.Id">
+                    <i class="bi bi-lightning-charge me-1"></i>Generate Summary from Code
+                </button>
+            </div>
+            <div class="card-body">
+                @if (Model.Detail is not null && !string.IsNullOrEmpty(Model.Detail.AiSummary))
+                {
+                    <p class="mb-1 small text-muted">Generated @Model.Detail.SummaryGeneratedAt?.ToLocalTime().ToString("MM/dd HH:mm")</p>
+                    <div class="bg-light rounded p-3 small" id="aiSummaryOutput">@Model.Detail.AiSummary</div>
+                }
+                else
+                {
+                    <div id="aiSummaryOutput" class="text-muted small fst-italic">
+                        No summary yet. Click "Generate Summary from Code" to analyze commits.
+                    </div>
+                }
+                <div id="summaryLoading" class="d-none text-center py-3">
+                    <div class="spinner-border text-info" role="status"></div>
+                    <p class="small text-muted mt-2">Analyzing commits…</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Work Log History -->
+        <div class="card shadow-sm">
+            <div class="card-header fw-semibold">
+                <i class="bi bi-clock-history me-2"></i>Work Log History
+            </div>
+            <div class="card-body p-0">
+                @if (!Model.Logs.Any())
+                {
+                    <p class="text-muted small p-3 mb-0">No logs yet.</p>
+                }
+                else
+                {
+                    <div class="list-group list-group-flush">
+                        @foreach (var log in Model.Logs)
+                        {
+                            <div class="list-group-item">
+                                <div class="d-flex justify-content-between">
+                                    <span class="fw-semibold small">@log.LogDate.ToString("MM/dd/yyyy")</span>
+                                    <span class="badge bg-secondary">@log.TimeHours h @log.TimeMinutes m</span>
+                                </div>
+                                @if (!string.IsNullOrEmpty(log.Note))
+                                {
+                                    <p class="mb-0 small mt-1"><strong>Note:</strong> @log.Note</p>
+                                }
+                                @if (!string.IsNullOrEmpty(log.WorkDone))
+                                {
+                                    <p class="mb-0 small text-muted mt-1">@log.WorkDone</p>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(btn.dataset.copy);
+        btn.innerHTML = '<i class="bi bi-clipboard-check"></i>';
+        setTimeout(() => btn.innerHTML = '<i class="bi bi-clipboard"></i>', 1500);
+    });
+});
+
+document.getElementById('generateSummaryBtn')?.addEventListener('click', async function () {
+    const taskId = this.dataset.taskId;
+    const output = document.getElementById('aiSummaryOutput');
+    const loading = document.getElementById('summaryLoading');
+    output.classList.add('d-none');
+    loading.classList.remove('d-none');
+    this.disabled = true;
+
+    try {
+        const resp = await fetch(`/Tasks/GenerateSummary/${taskId}`, { method: 'POST',
+            headers: { 'RequestVerificationToken': document.querySelector('[name=__RequestVerificationToken]')?.value ?? '' } });
+        const data = await resp.json();
+        output.textContent = data.summary ?? 'Could not generate summary.';
+    } catch {
+        output.textContent = 'Error generating summary.';
+    } finally {
+        loading.classList.add('d-none');
+        output.classList.remove('d-none');
+        this.disabled = false;
+    }
+});
+</script>
+}
