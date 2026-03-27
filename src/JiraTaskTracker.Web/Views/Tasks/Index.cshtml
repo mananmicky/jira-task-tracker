@@ -1,0 +1,1427 @@
+@model JiraTaskTracker.Web.Models.ViewModels.TaskListViewModel
+@using JiraTaskTracker.Core.Models
+@{
+    ViewData["Title"] = "My Open Tasks";
+
+    string StatusClass(string status) => status?.ToLowerInvariant() switch
+    {
+        "in progress" or "in development"                            => "status-inprogress",
+        "done" or "closed" or "resolved"                             => "status-done",
+        "need more info" or "waiting for info" or "blocked"          => "status-moreinfo",
+        "reopened" or "test failed" or "failed" or "rejected"        => "status-failed",
+        "selected for development" or "ready for development"        => "status-selected",
+        var s when s != null && s.Contains("testing")                => "status-testing",
+        "backlog"                                                    => "status-backlog",
+        _ => "status-pending"
+    };
+
+    (string icon, string color, string label) PriorityDisplay(TaskPriority p) => p switch
+    {
+        TaskPriority.Critical => ("bi-exclamation-circle-fill", "#b71c1c", "Critical"),
+        TaskPriority.High     => ("bi-arrow-up-circle-fill",    "#dc3545", "High"),
+        TaskPriority.Low      => ("bi-arrow-down-circle-fill",  "#198754", "Low"),
+        _                     => ("bi-dash-circle-fill",        "#0d6efd", "Medium")
+    };
+
+    string IssueTypeIcon(string type) => type?.ToLowerInvariant() switch
+    {
+        "bug"                       => "bi-bug-fill",
+        "story"                     => "bi-book-fill",
+        "task"                      => "bi-check2-square",
+        "new feature" or "feature"  => "bi-stars",
+        "improvement"               => "bi-arrow-up-circle",
+        "epic"                      => "bi-lightning-fill",
+        "sub-task" or "subtask"     => "bi-diagram-3",
+        _                           => "bi-tag-fill"
+    };
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h4 class="mb-0 fw-bold">
+            <i class="bi bi-list-task me-2 text-primary"></i>
+            My Open Tasks
+        </h4>
+        @if (Model.LastSyncedAt.HasValue)
+        {
+            <small class="text-muted">Last synced: @Model.LastSyncedAt.Value.ToLocalTime().ToString("HH:mm")</small>
+        }
+    </div>
+    <div class="d-flex gap-2">
+        <form asp-action="Refresh" method="post">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-arrow-clockwise me-1"></i>Refresh
+            </button>
+        </form>
+        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addTaskModal">
+            <i class="bi bi-plus-lg me-1"></i>Add Task
+        </button>
+    </div>
+</div>
+
+<div class="mb-3">
+    <div class="input-group input-group-sm" style="max-width:400px;">
+        <span class="input-group-text"><i class="bi bi-search"></i></span>
+        <input type="text" id="taskSearchInput" class="form-control" placeholder="Search by Jira ID or title…" />
+        <button type="button" class="btn btn-outline-secondary" id="taskSearchClear"><i class="bi bi-x-lg"></i></button>
+    </div>
+</div>
+
+@if (!Model.Tasks.Any())
+{
+    <div class="text-center py-5">
+        <i class="bi bi-inbox display-1 text-muted"></i>
+        <p class="text-muted mt-3">No open tasks. Click <strong>Refresh</strong> to pull from Jira or <strong>Add Task</strong> to add one manually.</p>
+    </div>
+}
+else
+{
+    <div class="table-responsive shadow-sm rounded" style="max-height: 50vh; overflow-y: auto;">
+        <table class="table table-bordered table-hover align-middle mb-0 fs-6" id="taskTable">
+            <thead class="thead-soft" style="position: sticky; top: 0; z-index: 2;">
+                <tr>
+                    <th style="width:32px"></th>
+                    <th class="text-center" style="width:50px">Select</th>
+                    <th class="sortable" data-col="2" style="width:100px">Type <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
+                    <th class="sortable" data-col="3" style="width:120px">Version <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
+                    <th class="sortable" data-col="4" style="width:120px">Priority <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
+                    <th class="sortable" data-col="5">Jira # <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
+                    <th class="sortable" data-col="6" style="width:150px">Status <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
+                    <th class="sortable" data-col="7" style="width:210px">Branch Name <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
+                    <th style="width:100px" class="text-center">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var task in Model.Tasks)
+                {
+                    var (pIcon, pColor, pLabel) = PriorityDisplay(task.Priority);
+                    <tr class="@StatusClass(task.JiraStatus) @(task.IsSelectedForToday ? "row-selected" : "")" data-task-id="@task.Id" data-priority="@((int)task.Priority)" data-time-hours="@task.TimeHours" data-time-minutes="@task.TimeMinutes" data-notes="@(task.Notes ?? "")">
+                        <td class="drag-handle text-center text-muted" style="cursor:grab; user-select:none; width:32px;">
+                            <i class="bi bi-grip-vertical"></i>
+                        </td>
+                        <td class="text-center">
+                            <input type="checkbox" class="form-check-input task-select-checkbox"
+                                   @(task.IsSelectedForToday ? "checked" : "")
+                                   data-task-id="@task.Id" />
+                        </td>
+                        <td>
+                            @if (!string.IsNullOrEmpty(task.IssueType))
+                            {
+                                <span class="badge rounded-pill issue-type-badge issue-type-@task.IssueType.ToLower().Replace(" ", "-")">
+                                    <i class="bi @IssueTypeIcon(task.IssueType) me-1"></i>@task.IssueType
+                                </span>
+                            }
+                        </td>
+                        <td class="text-truncate" style="max-width:120px" title="@task.BranchVersion">
+                            <span class="version-label">@task.BranchVersion</span>
+                        </td>
+                        <td>
+                            <span style="color:@pColor; font-weight:600; white-space:nowrap;">
+                                <i class="bi @pIcon me-1"></i>@pLabel
+                            </span>
+                        </td>
+                        <td style="max-width:380px">
+                            <div class="d-flex align-items-center gap-1 flex-wrap">
+                                <a href="@task.JiraUrl" target="_blank"
+                                   class="fw-semibold text-decoration-none jira-title-text"
+                                   title="@task.JiraId – @task.Title">
+                                    @task.JiraId – @task.Title
+                                </a>
+                                <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
+                                <button class="btn btn-sm btn-outline-secondary copy-task-desc-btn flex-shrink-0"
+                                        title="task description"
+                                        data-task-id="@task.Id"
+                                        data-jira-id="@task.JiraId"
+                                        data-title="@task.Title"
+                                        data-jira-url="@task.JiraUrl">
+                                    <i class="bi bi-clipboard"></i>
+                                </button>
+                                <button class="btn btn-sm btn-outline-success quick-log-btn flex-shrink-0"
+                                        title="Add work log"
+                                        data-task-id="@task.Id"
+                                        data-jira-id="@task.JiraId"
+                                        data-title="@task.Title"
+                                        data-jira-url="@task.JiraUrl">
+                                    <i class="bi bi-journal-plus"></i>
+                                </button>
+                            </div>
+                        </td>
+                        <td>
+                            <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
+                                @task.JiraStatus
+                            </span>
+                        </td>
+                        <td>
+                            @if (!string.IsNullOrEmpty(task.BranchName))
+                            {
+                                <div class="d-flex align-items-center gap-1">
+                                    <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
+                                    <button class="btn btn-sm btn-outline-secondary py-0 px-1 copy-btn"
+                                            data-copy="@task.BranchName" title="Copy branch name">
+                                        <i class="bi bi-clipboard"></i>
+                                    </button>
+                                </div>
+                            }
+                        </td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
+                                    data-task-id="@task.Id" title="View / Edit Details">
+                                <i class="bi bi-pencil-square"></i>
+                            </button>
+                            <form asp-action="Delete" asp-route-id="@task.Id" method="post"
+                                  style="display:inline" onsubmit="return confirm('Delete this task?')">
+                                @Html.AntiForgeryToken()
+                                <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="mt-2 text-muted">
+        @Model.Tasks.Count() open task(s) — Selected today: @Model.Tasks.Count(t => t.IsSelectedForToday)
+    </div>
+}
+
+<!-- ── Review Requested Pull Requests ──────────────────────── -->
+<div class="mt-4" id="reviewPRsSection">
+    <div class="d-flex align-items-center justify-content-between mb-2">
+        <h6 class="fw-semibold text-muted mb-0">
+            <i class="bi bi-git me-1"></i>Pull Requests – Review Requested
+        </h6>
+        <button class="btn btn-outline-secondary btn-sm" id="loadReviewPRsBtn">
+            <i class="bi bi-arrow-clockwise me-1"></i>Load
+        </button>
+    </div>
+    <div id="reviewPRsContent">
+        <p class="text-muted small">Click <strong>Load</strong> to fetch PRs awaiting your review.</p>
+    </div>
+</div>
+
+<!-- ── Past Tasks ─────────────────────────────────────────────── -->
+<div class="mt-4">
+    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+        <h6 class="fw-semibold text-muted mb-0">
+            <i class="bi bi-clock-history me-1"></i>Past Tasks
+        </h6>
+        <div class="d-flex align-items-center gap-2">
+            @if (Model.HistoryPage > 1)
+            {
+                <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage - 1 })"
+                   class="btn btn-sm btn-outline-secondary">
+                    <i class="bi bi-chevron-left me-1"></i>Newer
+                </a>
+            }
+            <span class="text-muted" style="font-size:.85rem;">Page @Model.HistoryPage</span>
+            @if (Model.HasOlderHistory)
+            {
+                <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage + 1 })"
+                   class="btn btn-sm btn-outline-secondary">
+                    Older<i class="bi bi-chevron-right ms-1"></i>
+                </a>
+            }
+        </div>
+    </div>
+
+    @if (!Model.RecentGroups.Any())
+    {
+        <p class="text-muted">No tasks recorded for this period.</p>
+    }
+    else
+    {
+        <div class="accordion" id="recentAccordion">
+            @foreach (var (date, dayTasks) in Model.RecentGroups)
+            {
+                var accordionId = $"day-{date:yyyyMMdd}";
+                // Sum hours/minutes from Work Log entries matching the task date
+                int totalH = 0, totalM = 0;
+                foreach (var t in dayTasks)
+                {
+                    var logsForDate = t.TaskLogs.Where(l => l.LogDate.Date == date.Date).ToList();
+                    totalH += logsForDate.Sum(l => l.TimeHours);
+                    totalM += logsForDate.Sum(l => l.TimeMinutes);
+                }
+                totalH += totalM / 60;
+                totalM = totalM % 60;
+                <div class="accordion-item border mb-2 rounded shadow-sm">
+                    <h2 class="accordion-header">
+                        <button class="accordion-button" type="button"
+                                data-bs-toggle="collapse" data-bs-target="#@accordionId">
+                            <span class="fw-bold fs-6 me-3">@date.ToString("dddd, MMMM d, yyyy")</span>
+                            <span class="badge bg-secondary me-2">@dayTasks.Count task(s)</span>
+                            <span class="text-muted">@totalH h @totalM m logged</span>
+                        </button>
+                    </h2>
+                    <div id="@accordionId" class="accordion-collapse collapse show">
+                        <div class="accordion-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover mb-0 align-middle fs-6">
+                                    <thead class="thead-soft" style="position: sticky; top: 0; z-index: 2;">
+                                        <tr>
+                                            <th style="width:120px">Priority</th>
+                                            <th>Jira #</th>
+                                            <th style="width:150px">Status</th>
+                                            <th style="width:65px" class="text-center">Hrs</th>
+                                            <th style="width:65px" class="text-center">Min</th>
+                                            <th style="width:210px">Branch Name</th>
+                                            <th style="width:100px" class="text-center"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var task in dayTasks)
+                                        {
+                                            <tr class="@StatusClass(task.JiraStatus)" data-task-id="@task.Id" data-date="@date.ToString("yyyy-MM-dd")">
+                                                <td>
+                                                    @{ var (icon, color, label) = PriorityDisplay(task.Priority); }
+                                                    <span style="color:@color; font-weight:600; white-space:nowrap;">
+                                                        <i class="bi @icon me-1"></i>@label
+                                                    </span>
+                                                </td>
+                                                <td style="max-width:340px">
+                                                    <div class="d-flex align-items-center gap-1">
+                                                        <a href="@task.JiraUrl" target="_blank"
+                                                           class="fw-semibold text-decoration-none jira-title-text"
+                                                           title="@task.JiraId – @task.Title">
+                                                            @task.JiraId – @task.Title
+                                                        </a>
+                                                        <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
+                                                    </div>
+                                                </td>
+                                                <td>
+                                                    <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
+                                                        @task.JiraStatus
+                                                    </span>
+                                                </td>
+                                                @{
+                                                    var dayLogs = task.TaskLogs.Where(l => l.LogDate.Date == date.Date).ToList();
+                                                    var logH = dayLogs.Sum(l => l.TimeHours) + dayLogs.Sum(l => l.TimeMinutes) / 60;
+                                                    var logM = dayLogs.Sum(l => l.TimeMinutes) % 60;
+                                                }
+                                                <td class="text-center" data-log-hrs>@logH</td>
+                                                <td class="text-center" data-log-mins>@logM</td>
+                                                <td>
+                                                    @if (!string.IsNullOrEmpty(task.BranchName))
+                                                    {
+                                                        <div class="d-flex align-items-center gap-1">
+                                                            <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
+                                                            <button class="btn btn-sm btn-outline-secondary py-0 px-1 copy-btn"
+                                                                    data-copy="@task.BranchName" title="Copy branch name">
+                                                                <i class="bi bi-clipboard"></i>
+                                                            </button>
+                                                        </div>
+                                                    }
+                                                </td>
+                                                <td class="text-center">
+                                                    <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
+                                                            data-task-id="@task.Id" title="View / Edit Details">
+                                                        <i class="bi bi-pencil-square"></i>
+                                                    </button>
+                                                    <form asp-action="Delete" asp-route-id="@task.Id" method="post"
+                                                          style="display:inline" onsubmit="return confirm('Delete this task?')">
+                                                        @Html.AntiForgeryToken()
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
+                                                            <i class="bi bi-trash"></i>
+                                                        </button>
+                                                    </form>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+
+        @if (Model.HistoryPage > 1 || Model.HasOlderHistory)
+        {
+            <div class="d-flex justify-content-center gap-2 mt-3">
+                @if (Model.HistoryPage > 1)
+                {
+                    <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage - 1 })"
+                       class="btn btn-outline-secondary">
+                        <i class="bi bi-chevron-left me-1"></i>Newer
+                    </a>
+                }
+                <span class="btn btn-light disabled">Page @Model.HistoryPage</span>
+                @if (Model.HasOlderHistory)
+                {
+                    <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage + 1 })"
+                       class="btn btn-outline-secondary">
+                        Older<i class="bi bi-chevron-right ms-1"></i>
+                    </a>
+                }
+            </div>
+        }
+    }
+</div>
+
+<!-- ── Add Task Modal ─────────────────────────────────────────── -->
+<div class="modal fade" id="addTaskModal" tabindex="-1" aria-labelledby="addTaskModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title" id="addTaskModalLabel">
+                    <i class="bi bi-plus-circle me-2"></i>Add Jira Task
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <!-- Step 1: input -->
+                <div id="lookup-step">
+                    <p class="text-muted small mb-3">Enter a Jira URL or Jira ID and we'll pull all the details automatically.</p>
+                    <div class="input-group">
+                        <input type="text" id="jiraInput" class="form-control"
+                               placeholder="https://yourorg.atlassian.net/browse/PROJ-123  or  PROJ-123" />
+                        <button class="btn btn-primary" id="lookupBtn" type="button">
+                            <i class="bi bi-search me-1"></i>Lookup
+                        </button>
+                    </div>
+                    <div id="lookup-error" class="text-danger small mt-2 d-none"></div>
+                    <div id="lookup-spinner" class="text-center py-3 d-none">
+                        <div class="spinner-border spinner-border-sm text-primary"></div>
+                        <span class="ms-2 small text-muted">Fetching from Jira…</span>
+                    </div>
+                </div>
+
+                <!-- Step 2: preview (hidden until lookup succeeds) -->
+                <div id="preview-step" class="d-none">
+                    <div class="card border-primary mb-3">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <span class="fw-bold" id="prev-jiraId"></span>
+                            <span class="badge bg-secondary" id="prev-status"></span>
+                        </div>
+                        <div class="card-body">
+                            <p class="mb-2 fw-semibold" id="prev-title"></p>
+                            <div class="row g-2 small text-muted">
+                                <div class="col-6"><i class="bi bi-flag me-1"></i><strong>Priority:</strong> <span id="prev-priority"></span></div>
+                                <div class="col-6"><i class="bi bi-tag me-1"></i><strong>Version:</strong> <span id="prev-version"></span></div>
+                                <div class="col-12"><i class="bi bi-git me-1"></i><strong>Branch:</strong> <span id="prev-branch"></span></div>
+                                <div class="col-12"><i class="bi bi-link-45deg me-1"></i><a id="prev-url" href="#" target="_blank">Open in Jira</a></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="add-error" class="text-danger small mb-2 d-none"></div>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-success" id="confirmAddBtn">
+                            <i class="bi bi-check-lg me-1"></i>Add to My Tasks
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" id="relookupBtn">
+                            <i class="bi bi-arrow-left me-1"></i>Search Again
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Edit / Details Modal ───────────────────────────────────── -->
+<div class="modal fade" id="editTaskModal" tabindex="-1" aria-labelledby="editTaskModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header text-white" style="background-color:#4a90d9;">
+                <h5 class="modal-title fw-semibold" id="editTaskModalLabel">
+                    <i class="bi bi-pencil-square me-2"></i>Task Details
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="editTaskModalBody">
+                <div class="text-center py-4">
+                    <div class="spinner-border text-primary" role="status"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Quick Work Log Modal ──────────────────────────────────── -->
+<div class="modal fade" id="quickLogModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title"><i class="bi bi-journal-plus me-2"></i>Add Work Log</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2 fw-semibold text-muted small" id="quickLogTaskTitle"></div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Work Description</label>
+                    <textarea id="quickLogDesc" class="form-control" rows="5"
+                              placeholder="Describe what you worked on...&#10;- Fixed the login bug"
+                              style="font-family:monospace; resize:vertical;"></textarea>
+                    <div class="mt-1">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="quickLogBulletBtn">
+                            <i class="bi bi-dash-lg me-1"></i>Bullet
+                        </button>
+                    </div>
+                </div>
+                <div class="d-flex gap-3 align-items-end mb-2">
+                    <div>
+                        <label class="form-label fw-semibold">Hours</label>
+                        <input type="number" id="quickLogHours" class="form-control" style="width:80px" min="0" max="23" value="0" />
+                    </div>
+                    <div>
+                        <label class="form-label fw-semibold">Minutes</label>
+                        <input type="number" id="quickLogMinutes" class="form-control" style="width:80px" min="0" max="59" value="0" />
+                    </div>
+                </div>
+                <div id="quickLogError" class="text-danger small d-none"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" id="quickLogCopyBtn">
+                    <i class="bi bi-clipboard me-1"></i>Copy
+                </button>
+                <button type="button" class="btn btn-success" id="quickLogSaveBtn">
+                    <i class="bi bi-check-lg me-1"></i>Save Log
+                </button>
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    tr.dragging { opacity: 0.4; }
+    tr.drag-over-top td { border-top: 2px solid #0d6efd !important; }
+    tr.drag-over-bottom td { border-bottom: 2px solid #0d6efd !important; }
+    .drag-handle { cursor: grab; }
+    .drag-handle:active { cursor: grabbing; }
+</style>
+
+@section Scripts {
+<script>
+const antiForgeryToken = '@Html.AntiForgeryToken()'.match(/value="([^"]+)"/)?.[1] ?? '';
+
+// ── Column sorting for My Open Tasks table ──────────────────────
+(function () {
+    const table = document.getElementById('taskTable');
+    if (!table) return;
+
+    let sortCol = -1, sortAsc = true;
+
+    function cellValue(row, col) {
+        const td = row.cells[col];
+        if (!td) return '';
+        // Priority: read data-priority from the row (data-col="4" after drag-handle shift)
+        if (col === 4) return parseInt(row.dataset.priority) || 0;
+        // Default: trimmed text content
+        return td.innerText.trim().toLowerCase();
+    }
+
+    function compare(a, b, col) {
+        const va = cellValue(a, col), vb = cellValue(b, col);
+        if (typeof va === 'number' && typeof vb === 'number') return va - vb;
+        return String(va).localeCompare(String(vb), undefined, { numeric: true });
+    }
+
+    table.querySelectorAll('th.sortable').forEach(th => {
+        th.addEventListener('click', () => {
+            const col = parseInt(th.dataset.col);
+            if (sortCol === col) sortAsc = !sortAsc;
+            else { sortCol = col; sortAsc = true; }
+
+            // Update header icons
+            table.querySelectorAll('th.sortable').forEach(h => {
+                h.classList.remove('asc', 'desc');
+                h.querySelector('.sort-icon').className = 'bi bi-chevron-expand sort-icon ms-1';
+            });
+            th.classList.add(sortAsc ? 'asc' : 'desc');
+            th.querySelector('.sort-icon').className =
+                `bi ${sortAsc ? 'bi-chevron-up' : 'bi-chevron-down'} sort-icon ms-1`;
+
+            // Sort rows
+            const tbody = table.tBodies[0];
+            const rows = Array.from(tbody.rows);
+            rows.sort((a, b) => compare(a, b, col) * (sortAsc ? 1 : -1));
+            rows.forEach(r => tbody.appendChild(r));
+        });
+    });
+})();
+
+function getRowData(taskId) {
+    const row = document.querySelector(`tr[data-task-id="${taskId}"]`);
+    return {
+        id: parseInt(taskId),
+        isSelected: row.querySelector('.task-select-checkbox').checked,
+        priority: parseInt(row.dataset.priority) || 2,
+        timeHours: parseInt(row.dataset.timeHours) || 0,
+        timeMinutes: parseInt(row.dataset.timeMinutes) || 0,
+        notes: row.dataset.notes || ''
+    };
+}
+
+async function saveRow(taskId) {
+    const data = getRowData(taskId);
+    try {
+        const resp = await fetch('/Tasks/UpdateTaskRow', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+            body: JSON.stringify(data)
+        });
+        if (!resp.ok) console.error('Save failed');
+    } catch (e) { console.error(e); }
+}
+
+// Debounce helper
+function debounce(fn, ms) {
+    let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+const debouncedSave = debounce(saveRow, 700);
+
+// Store original row order on page load
+const taskTbody = document.querySelector('#taskTable tbody');
+if (taskTbody) {
+    Array.from(taskTbody.rows).forEach((row, i) => row.dataset.origIndex = i);
+}
+
+function reorderTaskRows() {
+    if (!taskTbody) return;
+    const rows = Array.from(taskTbody.rows);
+    rows.sort((a, b) => {
+        const aSelected = a.classList.contains('row-selected') ? 0 : 1;
+        const bSelected = b.classList.contains('row-selected') ? 0 : 1;
+        if (aSelected !== bSelected) return aSelected - bSelected;
+        return parseInt(a.dataset.origIndex) - parseInt(b.dataset.origIndex);
+    });
+    rows.forEach(row => taskTbody.appendChild(row));
+}
+
+// Apply on load for already-selected rows
+reorderTaskRows();
+
+// ── Drag-and-drop row reordering ─────────────────────────────────
+(function () {
+    if (!taskTbody) return;
+    let dragSrcRow = null;
+
+    function bindDragHandlers(tbody) {
+        Array.from(tbody.rows).forEach(row => {
+            const handle = row.querySelector('.drag-handle');
+            if (!handle) return;
+
+            // Only allow drag when initiated from the handle
+            handle.addEventListener('mousedown', () => { row.draggable = true; });
+            handle.addEventListener('mouseup',   () => { row.draggable = false; });
+
+            row.addEventListener('dragstart', e => {
+                dragSrcRow = row;
+                e.dataTransfer.effectAllowed = 'move';
+                setTimeout(() => row.classList.add('dragging'), 0);
+            });
+
+            row.addEventListener('dragend', () => {
+                row.draggable = false;
+                row.classList.remove('dragging');
+                tbody.querySelectorAll('.drag-over-top, .drag-over-bottom')
+                    .forEach(r => r.classList.remove('drag-over-top', 'drag-over-bottom'));
+                dragSrcRow = null;
+            });
+
+            row.addEventListener('dragover', e => {
+                if (!dragSrcRow || row === dragSrcRow) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                tbody.querySelectorAll('.drag-over-top, .drag-over-bottom')
+                    .forEach(r => r.classList.remove('drag-over-top', 'drag-over-bottom'));
+                const rect = row.getBoundingClientRect();
+                if (e.clientY < rect.top + rect.height / 2)
+                    row.classList.add('drag-over-top');
+                else
+                    row.classList.add('drag-over-bottom');
+            });
+
+            row.addEventListener('dragleave', () => {
+                row.classList.remove('drag-over-top', 'drag-over-bottom');
+            });
+
+            row.addEventListener('drop', async e => {
+                e.preventDefault();
+                if (!dragSrcRow || dragSrcRow === row) return;
+                row.classList.remove('drag-over-top', 'drag-over-bottom');
+                const rect = row.getBoundingClientRect();
+                if (e.clientY < rect.top + rect.height / 2)
+                    tbody.insertBefore(dragSrcRow, row);
+                else
+                    tbody.insertBefore(dragSrcRow, row.nextSibling);
+
+                // Update origIndex and persist new order
+                Array.from(tbody.rows).forEach((r, i) => r.dataset.origIndex = i);
+                const ids = Array.from(tbody.rows)
+                    .map(r => parseInt(r.dataset.taskId))
+                    .filter(Boolean);
+                try {
+                    await fetch('/Tasks/ReorderTasks', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                        body: JSON.stringify({ taskIds: ids })
+                    });
+                } catch { /* non-critical */ }
+            });
+        });
+    }
+
+    bindDragHandlers(taskTbody);
+})();
+
+document.querySelectorAll('.task-select-checkbox').forEach(el => {
+    el.addEventListener('change', () => {
+        const row = el.closest('tr');
+        row.classList.toggle('row-selected', el.checked);
+        saveRow(el.dataset.taskId);
+        reorderTaskRows();
+    });
+});
+
+
+document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(btn.dataset.copy);
+        btn.innerHTML = '<i class="bi bi-clipboard-check"></i>';
+        setTimeout(() => btn.innerHTML = '<i class="bi bi-clipboard"></i>', 1500);
+    });
+});
+
+document.querySelectorAll('.jira-select-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const link = btn.closest('div').querySelector('.jira-title-text');
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+    });
+});
+
+
+// ── Add Task Modal ──────────────────────────────────────────────
+let lookedUpIssue = null;
+
+const addTaskModal = document.getElementById('addTaskModal');
+addTaskModal?.addEventListener('hidden.bs.modal', () => {
+    resetAddModal();
+});
+
+function resetAddModal() {
+    lookedUpIssue = null;
+    document.getElementById('jiraInput').value = '';
+    document.getElementById('lookup-error').classList.add('d-none');
+    document.getElementById('lookup-spinner').classList.add('d-none');
+    document.getElementById('lookup-step').classList.remove('d-none');
+    document.getElementById('preview-step').classList.add('d-none');
+    document.getElementById('add-error').classList.add('d-none');
+}
+
+document.getElementById('lookupBtn')?.addEventListener('click', doLookup);
+document.getElementById('jiraInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLookup(); });
+document.getElementById('relookupBtn')?.addEventListener('click', () => {
+    document.getElementById('preview-step').classList.add('d-none');
+    document.getElementById('lookup-step').classList.remove('d-none');
+    document.getElementById('lookup-error').classList.add('d-none');
+});
+
+async function doLookup() {
+    const input = document.getElementById('jiraInput').value.trim();
+    if (!input) return;
+
+    const errEl = document.getElementById('lookup-error');
+    const spinner = document.getElementById('lookup-spinner');
+    errEl.classList.add('d-none');
+    spinner.classList.remove('d-none');
+    document.getElementById('lookupBtn').disabled = true;
+
+    try {
+        const resp = await fetch(`/Tasks/LookupJira?input=${encodeURIComponent(input)}`);
+        const data = await resp.json();
+
+        if (!resp.ok) {
+            errEl.textContent = data.error ?? 'Lookup failed.';
+            errEl.classList.remove('d-none');
+            return;
+        }
+
+        lookedUpIssue = data;
+        document.getElementById('prev-jiraId').textContent = data.jiraId;
+        document.getElementById('prev-status').textContent = data.jiraStatus || '—';
+        document.getElementById('prev-title').textContent = data.title;
+        document.getElementById('prev-priority').textContent = data.priority || '—';
+        document.getElementById('prev-version').textContent = data.fixVersion || '—';
+        document.getElementById('prev-branch').textContent = data.branchName || '—';
+        const urlEl = document.getElementById('prev-url');
+        urlEl.href = data.jiraUrl;
+        urlEl.textContent = data.jiraUrl;
+
+        document.getElementById('lookup-step').classList.add('d-none');
+        document.getElementById('preview-step').classList.remove('d-none');
+    } catch {
+        errEl.textContent = 'Network error. Please try again.';
+        errEl.classList.remove('d-none');
+    } finally {
+        spinner.classList.add('d-none');
+        document.getElementById('lookupBtn').disabled = false;
+    }
+}
+
+document.getElementById('confirmAddBtn')?.addEventListener('click', async () => {
+    if (!lookedUpIssue) return;
+    const btn = document.getElementById('confirmAddBtn');
+    const errEl = document.getElementById('add-error');
+    btn.disabled = true;
+    errEl.classList.add('d-none');
+
+    try {
+        const resp = await fetch('/Tasks/QuickAdd', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'RequestVerificationToken': antiForgeryToken
+            },
+            body: JSON.stringify(lookedUpIssue)
+        });
+        const data = await resp.json();
+
+        if (!resp.ok) {
+            errEl.textContent = data.error ?? 'Failed to add task.';
+            errEl.classList.remove('d-none');
+            btn.disabled = false;
+            return;
+        }
+
+        bootstrap.Modal.getInstance(document.getElementById('addTaskModal'))?.hide();
+        location.reload();
+    } catch {
+        errEl.textContent = 'Network error. Please try again.';
+        errEl.classList.remove('d-none');
+        btn.disabled = false;
+    }
+});
+
+// ── Edit Task Modal ─────────────────────────────────────────────
+document.querySelectorAll('.edit-task-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+        const taskId = btn.dataset.taskId;
+        const modalBody = document.getElementById('editTaskModalBody');
+        modalBody.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary" role="status"></div></div>';
+
+        const modal = new bootstrap.Modal(document.getElementById('editTaskModal'));
+        modal.show();
+
+        try {
+            const resp = await fetch(`/Tasks/EditPartial/${taskId}`);
+            if (!resp.ok) { modalBody.innerHTML = '<p class="text-danger p-3">Could not load task details.</p>'; return; }
+            modalBody.innerHTML = await resp.text();
+            wireEditModalForms(modalBody, taskId);
+
+            // Update modal header with Jira code + title
+            const partialRoot = modalBody.querySelector('[data-jira-id]');
+            if (partialRoot) {
+                const jiraId = partialRoot.dataset.jiraId || '';
+                const jiraUrl = partialRoot.dataset.jiraUrl || '#';
+                const jiraTitle = partialRoot.dataset.jiraTitle || '';
+                const label = document.getElementById('editTaskModalLabel');
+                label.innerHTML = `<a href="${jiraUrl}" target="_blank" class="text-white text-decoration-none fw-bold fs-6">
+                    ${jiraId}
+                    <i class="bi bi-box-arrow-up-right ms-1" style="font-size:.8rem;"></i>
+                </a>
+                <span class="ms-2 fw-normal opacity-90" style="font-size:.95rem;">${jiraTitle}</span>`;
+            }
+
+            // Auto-load PRs from Jira on modal open
+            modalBody.querySelector('#jiraPrBtn')?.click();
+            // Auto-refresh work log history from Jira on modal open
+            modalBody.querySelector('#refreshJiraWorklogBtn')?.click();
+        } catch {
+            modalBody.innerHTML = '<p class="text-danger p-3">Network error loading task details.</p>';
+        }
+    });
+});
+
+// Reset modal title when closed
+document.getElementById('editTaskModal').addEventListener('hidden.bs.modal', () => {
+    document.getElementById('editTaskModalLabel').innerHTML =
+        '<i class="bi bi-pencil-square me-2"></i>Task Details';
+});
+
+function wireEditModalForms(container, taskId) {
+    // Copy buttons in the modal
+    container.querySelectorAll('.copy-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(btn.dataset.copy);
+            btn.innerHTML = '<i class="bi bi-clipboard-check"></i>';
+            setTimeout(() => btn.innerHTML = '<i class="bi bi-clipboard"></i>', 1500);
+        });
+    });
+
+    // Jira PR — Refresh from Jira (fetch → save → re-render list)
+    const jiraPrBtn = container.querySelector('#jiraPrBtn');
+    const jiraPrBody = container.querySelector('#jiraPrBody');
+
+    function renderJiraPrList(links) {
+        if (!links.length) {
+            jiraPrBody.innerHTML = `<p class="text-muted small p-3 mb-0" id="jiraPrEmpty">
+                <i class="bi bi-info-circle me-1"></i>
+                No saved pull requests. Click <strong>Refresh from Jira</strong> to scan comments.</p>`;
+            return;
+        }
+        let html = '<div class="list-group list-group-flush" id="jiraPrList">';
+        for (const pr of links) {
+            html += `
+            <div class="list-group-item px-3 py-2" id="pr-${pr.id}">
+                <div class="d-flex align-items-center gap-3">
+                    <i class="bi bi-git fs-5 text-primary flex-shrink-0"></i>
+                    <div class="flex-grow-1 min-w-0">
+                        <div class="fw-semibold">
+                            <a href="${pr.url}" target="_blank" class="text-decoration-none">
+                                ${pr.repoName} <span class="text-muted">#${pr.prNumber}</span>
+                                <i class="bi bi-box-arrow-up-right small ms-1 text-muted"></i>
+                            </a>
+                        </div>
+                        <div class="text-truncate small text-muted" title="${pr.url}">${pr.url}</div>
+                        <div class="small text-muted">
+                            ${pr.prCreatedAt ? `<i class="bi bi-calendar3 me-1"></i>${new Date(pr.prCreatedAt).toLocaleString([], {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}` : ''}
+                            ${pr.commentAuthor ? `<span class="ms-2"><i class="bi bi-person me-1"></i>Mentioned by <strong>${pr.commentAuthor}</strong></span>` : ''}
+                        </div>
+                    </div>
+                    <button class="btn btn-sm btn-outline-secondary flex-shrink-0 summarize-pr-btn"
+                            data-pr-id="${pr.id}" title="AI summarize code changes">
+                        <i class="bi bi-stars"></i>
+                    </button>
+                    <button class="btn btn-sm btn-outline-danger flex-shrink-0 remove-pr-btn"
+                            data-pr-id="${pr.id}" title="Remove this PR link">
+                        <i class="bi bi-trash"></i>
+                    </button>
+                </div>
+                <div class="ai-summary-result mt-2 d-none"></div>
+            </div>`;
+        }
+        html += '</div>';
+        jiraPrBody.innerHTML = html;
+        wireRemoveButtons();
+        wireSummarizeButtons(jiraPrBody);
+    }
+
+    function wireRemoveButtons() {
+        jiraPrBody.querySelectorAll('.remove-pr-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const prId = btn.dataset.prId;
+                btn.disabled = true;
+                try {
+                    const resp = await fetch(`/Tasks/RemovePrLink/${prId}`, {
+                        method: 'POST',
+                        headers: { 'RequestVerificationToken': antiForgeryToken }
+                    });
+                    if (resp.ok) {
+                        const row = jiraPrBody.querySelector(`#pr-${prId}`);
+                        row?.remove();
+                        // If no rows left, show empty state
+                        const list = jiraPrBody.querySelector('#jiraPrList');
+                        if (list && !list.querySelector('.list-group-item')) {
+                            jiraPrBody.innerHTML = `<p class="text-muted small p-3 mb-0" id="jiraPrEmpty">
+                                <i class="bi bi-info-circle me-1"></i>
+                                No saved pull requests. Click <strong>Refresh from Jira</strong> to scan comments.</p>`;
+                        }
+                    }
+                } catch { btn.disabled = false; }
+            });
+        });
+    }
+
+    // Wire remove buttons on server-rendered links (initial load)
+    wireRemoveButtons();
+    wireSummarizeButtons(container);
+
+    jiraPrBtn?.addEventListener('click', async () => {
+        const tid = jiraPrBtn.dataset.taskId;
+        jiraPrBtn.disabled = true;
+        jiraPrBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Scanning…';
+
+        try {
+            // 1. Fetch PR links from Jira comments
+            const fetchResp = await fetch(`/Tasks/GetJiraPRs?taskId=${tid}`);
+            const fetchData = await fetchResp.json();
+            if (!fetchResp.ok) {
+                jiraPrBody.innerHTML = `<div class="alert alert-warning small m-2 p-2">
+                    <i class="bi bi-exclamation-triangle me-1"></i>${fetchData.error}</div>`;
+                return;
+            }
+
+            if (fetchData.length === 0) {
+                jiraPrBody.innerHTML = `<div class="alert alert-info small m-2 p-2">
+                    <i class="bi bi-info-circle me-1"></i>No GitHub pull request links found in Jira comments.</div>`;
+                return;
+            }
+
+            // 2. Save new ones to DB (server deduplicates), get back full saved list
+            const saveResp = await fetch('/Tasks/SavePrLinks', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                body: JSON.stringify({ taskId: parseInt(tid), links: fetchData })
+            });
+            if (!saveResp.ok) {
+                jiraPrBody.innerHTML = `<div class="alert alert-danger small m-2 p-2">
+                    <i class="bi bi-x-circle me-1"></i>Failed to save PR links.</div>`;
+                return;
+            }
+
+            const saved = await saveResp.json();
+
+            // 3. Re-render with full saved list + remove buttons
+            renderJiraPrList(saved);
+
+        } catch {
+            jiraPrBody.innerHTML = `<div class="alert alert-danger small m-2 p-2">
+                <i class="bi bi-x-circle me-1"></i>Network error. Please try again.</div>`;
+        } finally {
+            jiraPrBtn.disabled = false;
+            jiraPrBtn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>Refresh from Jira';
+        }
+    });
+
+    // GitHub PR search button
+    const prBtn = container.querySelector('#prSearchBtn');
+    const prResults = container.querySelector('#prResults');
+    prBtn?.addEventListener('click', async () => {
+        const tid = prBtn.dataset.taskId;
+        prBtn.disabled = true;
+        prBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        prResults.className = 'mt-2';
+        prResults.innerHTML = '';
+
+        try {
+            const resp = await fetch(`/Tasks/GetGitHubPRs?taskId=${tid}`);
+            const data = await resp.json();
+
+            if (!resp.ok) {
+                prResults.className = 'mt-2 alert alert-warning small p-2';
+                prResults.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i>${data.error}`;
+                return;
+            }
+
+            if (data.length === 0) {
+                prResults.className = 'mt-2 alert alert-info small p-2';
+                prResults.innerHTML = '<i class="bi bi-info-circle me-1"></i>No pull requests found for this branch.';
+                return;
+            }
+
+            let html = '<div class="list-group">';
+            for (const pr of data) {
+                const badgeClass = pr.state === 'open' ? 'success' : pr.state === 'closed' ? 'secondary' : 'danger';
+                const dateStr = pr.createdAt ? new Date(pr.createdAt).toLocaleString([], {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '';
+                html += `<a href="${pr.htmlUrl}" target="_blank" class="list-group-item list-group-item-action py-2 px-3 small">
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="flex-grow-1 min-w-0">
+                            <div class="fw-semibold text-truncate">${pr.title}</div>
+                            <div class="text-muted">${pr.repositoryName} #${pr.number}
+                                <span class="badge bg-${badgeClass} ms-1">${pr.state}</span>
+                                ${dateStr ? `<span class="ms-2"><i class="bi bi-calendar3 me-1"></i>${dateStr}</span>` : ''}
+                            </div>
+                        </div>
+                        <i class="bi bi-box-arrow-up-right text-muted flex-shrink-0"></i>
+                    </div>
+                </a>`;
+            }
+            html += '</div>';
+            prResults.className = 'mt-2';
+            prResults.innerHTML = html;
+        } catch {
+            prResults.className = 'mt-2 alert alert-danger small p-2';
+            prResults.innerHTML = '<i class="bi bi-x-circle me-1"></i>Failed to fetch pull requests.';
+        } finally {
+            prBtn.disabled = false;
+            prBtn.innerHTML = '<i class="bi bi-github"></i>';
+        }
+    });
+
+    // ── AI Summarize PR ─────────────────────────────────────────
+    function wireSummarizeButtons(scope) {
+        scope.querySelectorAll('.summarize-pr-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const prId = btn.dataset.prId;
+                const prRow = scope.querySelector(`#pr-${prId}`);
+                const summaryDiv = prRow?.querySelector('.ai-summary-result');
+                if (!summaryDiv) return;
+
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+                summaryDiv.className = 'ai-summary-result mt-2';
+                summaryDiv.innerHTML = '<span class="text-muted small"><i class="bi bi-hourglass-split me-1"></i>Generating summary…</span>';
+
+                try {
+                    const resp = await fetch('/Tasks/SummarizePr', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                        body: JSON.stringify({ prLinkId: parseInt(prId) })
+                    });
+                    const data = await resp.json();
+                    if (!resp.ok) {
+                        summaryDiv.innerHTML = `<div class="alert alert-warning small p-2 mb-0"><i class="bi bi-exclamation-triangle me-1"></i>${data.error ?? 'Failed to summarize.'}</div>`;
+                    } else {
+                        // Convert markdown bullets to HTML list
+                        const lines = data.summary.split('\n').filter(l => l.trim());
+                        const items = lines.map(l => {
+                            const clean = l.replace(/^[\*\-•]\s*/, '').trim();
+                            return clean ? `<li>${clean}</li>` : '';
+                        }).join('');
+                        summaryDiv.innerHTML = `
+                            <div class="border rounded p-2 bg-light" style="font-size:.85rem;">
+                                <div class="fw-semibold mb-1"><i class="bi bi-stars me-1 text-primary"></i>AI Summary</div>
+                                <ul class="mb-0 ps-3">${items || `<li>${data.summary}</li>`}</ul>
+                            </div>`;
+                    }
+                } catch {
+                    summaryDiv.innerHTML = '<div class="alert alert-danger small p-2 mb-0"><i class="bi bi-x-circle me-1"></i>Network error.</div>';
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-stars"></i>';
+                }
+            });
+        });
+    }
+
+    // ── Edit / Delete Work Log ──────────────────────────────────
+    container.querySelectorAll('.edit-log-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const logRow = container.querySelector(`#log-${btn.dataset.logId}`);
+            logRow.querySelector('.log-view').classList.add('d-none');
+            logRow.querySelector('.log-edit').classList.remove('d-none');
+        });
+    });
+
+    container.querySelectorAll('.cancel-log-edit-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const logEdit = btn.closest('.log-edit');
+            const logRow = btn.closest('[id^="log-"]');
+            logEdit.classList.add('d-none');
+            logRow.querySelector('.log-view').classList.remove('d-none');
+        });
+    });
+
+    container.querySelectorAll('.save-log-edit-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const logId = btn.dataset.logId;
+            const logRow = container.querySelector(`#log-${logId}`);
+            const editPanel = logRow.querySelector('.log-edit');
+
+            const payload = {
+                id: parseInt(logId),
+                note: editPanel.querySelector('.log-edit-note').value,
+                workDone: '',
+                timeHours: parseInt(editPanel.querySelector('.log-edit-hours').value) || 0,
+                timeMinutes: parseInt(editPanel.querySelector('.log-edit-minutes').value) || 0
+            };
+
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/Tasks/UpdateLog', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                    body: JSON.stringify(payload)
+                });
+                if (resp.ok) {
+                    // Reload partial to reflect changes
+                    const refreshResp = await fetch(`/Tasks/EditPartial/${taskId}`);
+                    if (refreshResp.ok) {
+                        const body = document.getElementById('editTaskModalBody');
+                        body.innerHTML = await refreshResp.text();
+                        wireEditModalForms(body, taskId);
+                    }
+                }
+            } catch { btn.disabled = false; }
+        });
+    });
+
+    container.querySelectorAll('.delete-log-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (!confirm('Delete this work log entry?')) return;
+            const logId = btn.dataset.logId;
+            btn.disabled = true;
+            try {
+                const resp = await fetch(`/Tasks/DeleteLog/${logId}`, {
+                    method: 'POST',
+                    headers: { 'RequestVerificationToken': antiForgeryToken }
+                });
+                if (resp.ok) {
+                    container.querySelector(`#log-${logId}`)?.remove();
+                    const list = container.querySelector('#logHistoryList');
+                    if (list && !list.querySelector('[id^="log-"]')) {
+                        list.closest('.card-body').innerHTML = '<p class="text-muted p-3 mb-0 fs-6">No logs yet.</p>';
+                    }
+                }
+            } catch { btn.disabled = false; }
+        });
+    });
+
+    // Add Log form via AJAX
+    const logForm = container.querySelector('#modalLogForm');
+    logForm?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const submitBtn = logForm.querySelector('[type=submit]');
+        submitBtn.disabled = true;
+
+        const payload = {
+            taskItemId: parseInt(taskId),
+            note: logForm.querySelector('[name=Note]').value,
+            workDone: '',
+            timeHours: parseInt(logForm.querySelector('[name=TimeHours]').value) || 0,
+            timeMinutes: parseInt(logForm.querySelector('[name=TimeMinutes]').value) || 0,
+            logDate: logForm.querySelector('[name=LogDate]')?.value || null
+        };
+
+        try {
+            const resp = await fetch('/Tasks/AddLogModal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                body: JSON.stringify(payload)
+            });
+            if (resp.ok) {
+                const data = await resp.json();
+                // Update Hrs/Min cells in the history table for this task's date
+                const tableRow = document.querySelector(
+                    `tr[data-task-id="${taskId}"][data-date="${data.date}"]`
+                );
+                if (tableRow) {
+                    const hrsCell = tableRow.querySelector('[data-log-hrs]');
+                    const minsCell = tableRow.querySelector('[data-log-mins]');
+                    if (hrsCell) hrsCell.textContent = data.logH;
+                    if (minsCell) minsCell.textContent = data.logM;
+                }
+                // Reload the partial to show new log
+                const refreshResp = await fetch(`/Tasks/EditPartial/${taskId}`);
+                if (refreshResp.ok) {
+                    const body = document.getElementById('editTaskModalBody');
+                    body.innerHTML = await refreshResp.text();
+                    wireEditModalForms(body, taskId);
+                }
+            }
+        } catch { submitBtn.disabled = false; }
+    });
+
+    // Copy log buttons
+    container.querySelectorAll('.copy-log-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(btn.dataset.logText || '');
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<i class="bi bi-clipboard-check"></i>';
+            setTimeout(() => btn.innerHTML = orig, 1500);
+        });
+    });
+
+    // Refresh from Jira worklogs — import to history then reload modal
+    const refreshJiraWorklogBtn = container.querySelector('#refreshJiraWorklogBtn');
+    refreshJiraWorklogBtn?.addEventListener('click', async () => {
+        refreshJiraWorklogBtn.disabled = true;
+        const tid = refreshJiraWorklogBtn.dataset.taskId;
+        try {
+            const resp = await fetch('/Tasks/ImportJiraWorklogs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                body: JSON.stringify({ taskId: parseInt(tid) })
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+                alert(data.error ?? 'Failed to import Jira worklogs.');
+                refreshJiraWorklogBtn.disabled = false;
+                return;
+            }
+            // Update Hrs/Min cells in the history table for this task's date
+            if (data.added > 0) {
+                const histRow = document.querySelector(
+                    `#recentAccordion tr[data-task-id="${tid}"][data-date="${data.date}"]`
+                );
+                if (histRow) {
+                    const hrsCell = histRow.querySelector('[data-log-hrs]');
+                    const minsCell = histRow.querySelector('[data-log-mins]');
+                    if (hrsCell) hrsCell.textContent = data.logH;
+                    if (minsCell) minsCell.textContent = data.logM;
+                }
+            }
+            // Reload modal to show newly imported logs
+            const reloadResp = await fetch(`/Tasks/EditPartial/${tid}`);
+            if (reloadResp.ok) {
+                const body = document.getElementById('editTaskModalBody');
+                body.innerHTML = await reloadResp.text();
+                wireEditModalForms(body, tid);
+            }
+        } catch {
+            alert('Network error importing Jira worklogs.');
+            refreshJiraWorklogBtn.disabled = false;
+        }
+    });
+
+    // Add manual PR link
+    const addManualPrBtn = container.querySelector('#addManualPrBtn');
+    const manualPrUrl = container.querySelector('#manualPrUrl');
+    const manualPrError = container.querySelector('#manualPrError');
+    addManualPrBtn?.addEventListener('click', async () => {
+        const url = manualPrUrl?.value?.trim();
+        if (!url) return;
+        manualPrError?.classList.add('d-none');
+        addManualPrBtn.disabled = true;
+        try {
+            const resp = await fetch('/Tasks/AddManualPrLink', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                body: JSON.stringify({ taskId: parseInt(addManualPrBtn.dataset.taskId), url })
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+                if (manualPrError) { manualPrError.textContent = data.error ?? 'Failed to add PR link.'; manualPrError.classList.remove('d-none'); }
+                return;
+            }
+            // Reload the modal to show the new PR
+            const modalBody = document.getElementById('editTaskModalBody');
+            const tid = addManualPrBtn.dataset.taskId;
+            const reloadResp = await fetch(`/Tasks/EditPartial/${tid}`);
+            if (reloadResp.ok) {
+                modalBody.innerHTML = await reloadResp.text();
+                wireEditModalForms(modalBody, tid);
+            }
+        } catch { if (manualPrError) { manualPrError.textContent = 'Network error.'; manualPrError.classList.remove('d-none'); } }
+        finally { addManualPrBtn.disabled = false; }
+    });
+}
+
+// ── Task search ──────────────────────────────────────────────
+const searchInput = document.getElementById('taskSearchInput');
+const searchClear = document.getElementById('taskSearchClear');
+function applySearch(q) {
+    q = (q || '').toLowerCase().trim();
+    document.querySelectorAll('#taskTable tbody tr').forEach(row => {
+        const text = row.querySelector('.jira-title-text')?.textContent?.toLowerCase() ?? '';
+        row.style.display = (!q || text.includes(q)) ? '' : 'none';
+    });
+    document.querySelectorAll('.accordion-body table tbody tr').forEach(row => {
+        const text = row.querySelector('.jira-title-text')?.textContent?.toLowerCase() ?? '';
+        row.style.display = (!q || text.includes(q)) ? '' : 'none';
+    });
+}
+searchInput?.addEventListener('input', () => applySearch(searchInput.value));
+searchClear?.addEventListener('click', () => { searchInput.value = ''; applySearch(''); });
+
+// ── Copy task description ────────────────────────────────────
+function buildTaskDesc(btn, extraDesc) {
+    const jiraId = btn.dataset.jiraId;
+    const title = btn.dataset.title;
+    const jiraUrl = btn.dataset.jiraUrl;
+    let text = `${jiraId} – ${title}\n${jiraUrl}`;
+    if (extraDesc) text += `\n${extraDesc}`;
+    return text;
+}
+document.querySelectorAll('.copy-task-desc-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="bi bi-hourglass-split"></i>';
+        try {
+            const taskId = btn.dataset.taskId;
+            let extraDesc = '';
+            if (taskId) {
+                const resp = await fetch(`/Tasks/GetTodayDescription?taskId=${taskId}`);
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (data.lines?.length) extraDesc = data.lines.join('\n');
+                }
+            }
+            const text = buildTaskDesc(btn, extraDesc || undefined);
+            await navigator.clipboard.writeText(text);
+            btn.innerHTML = '<i class="bi bi-clipboard-check"></i>';
+        } catch {
+            btn.innerHTML = '<i class="bi bi-clipboard-x"></i>';
+        } finally {
+            btn.disabled = false;
+            setTimeout(() => btn.innerHTML = orig, 1500);
+        }
+    });
+});
+
+// ── Quick work log modal ─────────────────────────────────────
+let quickLogTaskId = null;
+let quickLogTaskBtn = null;
+document.querySelectorAll('.quick-log-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        quickLogTaskId = btn.dataset.taskId;
+        quickLogTaskBtn = btn;
+        document.getElementById('quickLogTaskTitle').textContent = `${btn.dataset.jiraId} – ${btn.dataset.title}`;
+        document.getElementById('quickLogDesc').value = '';
+        document.getElementById('quickLogHours').value = '0';
+        document.getElementById('quickLogMinutes').value = '0';
+        document.getElementById('quickLogError').classList.add('d-none');
+        new bootstrap.Modal(document.getElementById('quickLogModal')).show();
+    });
+});
+document.getElementById('quickLogBulletBtn')?.addEventListener('click', () => {
+    const ta = document.getElementById('quickLogDesc');
+    const pos = ta.selectionStart;
+    const val = ta.value;
+    const before = val.slice(0, pos);
+    const after = val.slice(pos);
+    const insert = before.endsWith('\n') || before === '' ? '- ' : '\n- ';
+    ta.value = before + insert + after;
+    ta.selectionStart = ta.selectionEnd = pos + insert.length;
+    ta.focus();
+});
+document.getElementById('quickLogCopyBtn')?.addEventListener('click', async () => {
+    if (!quickLogTaskBtn) return;
+    let desc = document.getElementById('quickLogDesc').value.trim();
+    if (desc && !desc.startsWith('-')) desc = '- ' + desc;
+    const text = buildTaskDesc(quickLogTaskBtn, desc || undefined);
+    await navigator.clipboard.writeText(text);
+    const btn = document.getElementById('quickLogCopyBtn');
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-clipboard-check me-1"></i>Copied!';
+    setTimeout(() => btn.innerHTML = orig, 1500);
+});
+document.getElementById('quickLogSaveBtn')?.addEventListener('click', async () => {
+    if (!quickLogTaskId) return;
+    const errEl = document.getElementById('quickLogError');
+    errEl.classList.add('d-none');
+    let desc = document.getElementById('quickLogDesc').value.trim();
+    if (desc && !desc.startsWith('-')) desc = '- ' + desc;
+    const body = {
+        taskId: parseInt(quickLogTaskId),
+        description: desc,
+        timeHours: parseInt(document.getElementById('quickLogHours').value) || 0,
+        timeMinutes: parseInt(document.getElementById('quickLogMinutes').value) || 0
+    };
+    try {
+        const resp = await fetch('/Tasks/QuickLog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+            body: JSON.stringify(body)
+        });
+        if (!resp.ok) { errEl.textContent = 'Failed to save log.'; errEl.classList.remove('d-none'); return; }
+        bootstrap.Modal.getInstance(document.getElementById('quickLogModal'))?.hide();
+    } catch { errEl.textContent = 'Network error.'; errEl.classList.remove('d-none'); }
+});
+
+// ── Review Requested PRs ─────────────────────────────────────
+document.getElementById('loadReviewPRsBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('loadReviewPRsBtn');
+    const content = document.getElementById('reviewPRsContent');
+    btn.disabled = true;
+    content.innerHTML = '<div class="spinner-border spinner-border-sm text-primary me-2"></div><span class="text-muted small">Loading…</span>';
+    try {
+        const resp = await fetch('/Tasks/GetReviewRequestedPRs');
+        const data = await resp.json();
+        if (!resp.ok) { content.innerHTML = `<p class="text-danger small">${data.error ?? 'Failed to load PRs.'}</p>`; return; }
+        if (!data.length) { content.innerHTML = '<p class="text-muted small">No PRs awaiting your review.</p>'; return; }
+        let html = '<div class="table-responsive shadow-sm rounded"><table class="table table-bordered table-hover align-middle mb-0 fs-6"><thead class="thead-soft"><tr><th>Repo</th><th>PR #</th><th>Title</th><th style="width:80px" class="text-center">State</th></tr></thead><tbody>';
+        for (const pr of data) {
+            const stateClass = pr.state === 'open' ? 'bg-success' : 'bg-secondary';
+            html += `<tr><td><code>${pr.repo}</code></td><td><a href="${pr.url}" target="_blank" class="fw-semibold text-decoration-none">#${pr.number}<i class="bi bi-box-arrow-up-right ms-1 text-muted" style="font-size:.8rem;"></i></a></td><td>${pr.title}</td><td class="text-center"><span class="badge ${stateClass}">${pr.state}</span></td></tr>`;
+        }
+        html += '</tbody></table></div>';
+        content.innerHTML = html;
+    } catch { content.innerHTML = '<p class="text-danger small">Network error.</p>'; }
+    finally { btn.disabled = false; }
+});
+</script>
+}

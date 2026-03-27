@@ -1,0 +1,292 @@
+@model JiraTaskTracker.Web.Models.ViewModels.TaskDetailViewModel
+@using JiraTaskTracker.Core.Models
+@{
+    string StatusClass(string status) => status?.ToLowerInvariant() switch
+    {
+        "in progress" or "in development"                            => "status-inprogress",
+        "done" or "closed" or "resolved"                             => "status-done",
+        "need more info" or "waiting for info" or "blocked"          => "status-moreinfo",
+        "reopened" or "test failed" or "failed" or "rejected"        => "status-failed",
+        "selected for development" or "ready for development"        => "status-selected",
+        var s when s != null && s.Contains("testing")                => "status-testing",
+        "backlog"                                                    => "status-backlog",
+        _ => "status-pending"
+    };
+
+    (string icon, string color, string label) PriorityDisplay(TaskPriority p) => p switch
+    {
+        TaskPriority.Critical => ("bi-exclamation-circle-fill", "#b71c1c", "Critical"),
+        TaskPriority.High     => ("bi-arrow-up-circle-fill",    "#dc3545", "High"),
+        TaskPriority.Low      => ("bi-arrow-down-circle-fill",  "#198754", "Low"),
+        _                     => ("bi-dash-circle-fill",        "#0d6efd", "Medium")
+    };
+}
+
+<div class="row g-4"
+     data-jira-id="@Model.Task.JiraId"
+     data-jira-url="@Model.Task.JiraUrl"
+     data-jira-title="@Model.Task.Title">
+
+    <!-- ── Task Info ────────────────────────────────────────────── -->
+    <div class="col-12">
+        <div class="card shadow-sm">
+            <div class="card-header bg-primary text-white d-flex align-items-center gap-2 fs-6 fw-semibold py-3">
+                <i class="bi bi-info-circle"></i>
+                Task Details
+            </div>
+            <div class="card-body">
+                <!-- Key fields -->
+                <div class="d-flex flex-wrap gap-4 mb-3">
+                    <div style="min-width:110px">
+                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">STATUS</div>
+                        <span class="badge status-badge @StatusClass(Model.Task.JiraStatus)" style="white-space:normal;">@Model.Task.JiraStatus</span>
+                    </div>
+                    <div style="min-width:100px">
+                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">PRIORITY</div>
+                        @{ var (pIcon, pColor, pLabel) = PriorityDisplay(Model.Task.Priority); }
+                        <span class="fw-semibold" style="color:@pColor; font-size:.9rem;">
+                            <i class="bi @pIcon me-1"></i>@pLabel
+                        </span>
+                    </div>
+                    <div style="min-width:100px">
+                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">VERSION</div>
+                        <span style="font-size:.9rem;">@(string.IsNullOrEmpty(Model.Task.BranchVersion) ? "—" : Model.Task.BranchVersion)</span>
+                    </div>
+                    <div style="min-width:110px">
+                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">TOTAL TIME LOGGED</div>
+                        @{
+                            int totalMins = Model.Logs.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
+                            int totalH = totalMins / 60;
+                            int totalM = totalMins % 60;
+                        }
+                        <span class="fw-semibold" style="font-size:.9rem;">@totalH h @totalM m</span>
+                    </div>
+                    <div style="min-width:100px">
+                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">DUE DATE</div>
+                        <span style="font-size:.9rem;">@(Model.Task.DueDate?.ToString("MM/dd/yyyy") ?? "—")</span>
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrEmpty(Model.Task.BranchName))
+                {
+                    <hr class="my-2" />
+                    <div class="fw-semibold mb-2" style="font-size:.85rem;">GIT BRANCH</div>
+                    <div class="d-flex gap-2 align-items-center">
+                        <code class="fs-6 flex-grow-1 text-break">@Model.Task.BranchName</code>
+                        <button class="btn btn-sm btn-outline-secondary copy-btn"
+                                data-copy="@Model.Task.BranchName" title="Copy branch name">
+                            <i class="bi bi-clipboard"></i>
+                        </button>
+                        <button class="btn btn-sm btn-outline-dark" id="prSearchBtn"
+                                data-task-id="@Model.Task.Id"
+                                title="Find GitHub pull requests for this branch">
+                            <i class="bi bi-github"></i>
+                        </button>
+                    </div>
+                    <div id="prResults" class="mt-2"></div>
+
+                    <!-- ── Pull Requests from Jira Comments ───────── -->
+                    <hr class="my-3" />
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <div class="fw-semibold" style="font-size:.85rem;">
+                            <i class="bi bi-git me-1 text-primary"></i>PULL REQUESTS FROM JIRA COMMENTS
+                            @if (Model.PrLinks.Any())
+                            {
+                                <span class="badge bg-secondary ms-1">@Model.PrLinks.Count</span>
+                            }
+                        </div>
+                        <button class="btn btn-outline-secondary btn-sm" id="jiraPrBtn" data-task-id="@Model.Task.Id"
+                                title="Scan Jira comments for new PR links and save them">
+                            <i class="bi bi-arrow-clockwise me-1"></i>Refresh from Jira
+                        </button>
+                    </div>
+                    <div id="jiraPrBody">
+                        @if (!Model.PrLinks.Any())
+                        {
+                            <p class="text-muted mb-0 fs-6" id="jiraPrEmpty">
+                                <i class="bi bi-info-circle me-1"></i>No saved pull requests. Click <strong>Refresh from Jira</strong> to scan comments.
+                            </p>
+                        }
+                        else
+                        {
+                            <div class="list-group list-group-flush border rounded" id="jiraPrList">
+                                @foreach (var link in Model.PrLinks)
+                                {
+                                    <div class="list-group-item px-3 py-2" id="pr-@link.Id">
+                                        <div class="d-flex align-items-center gap-3">
+                                            <i class="bi bi-git fs-5 text-primary flex-shrink-0"></i>
+                                            <div class="flex-grow-1 min-w-0">
+                                                <div class="fw-semibold fs-6">
+                                                    <a href="@link.Url" target="_blank" class="text-decoration-none">
+                                                        @link.RepoName <span class="text-muted">#@link.PrNumber</span>
+                                                        <i class="bi bi-box-arrow-up-right ms-1 text-muted" style="font-size:.8rem;"></i>
+                                                    </a>
+                                                </div>
+                                                <div class="text-truncate text-muted" title="@link.Url" style="font-size:.8rem;">@link.Url</div>
+                                                <div class="text-muted" style="font-size:.8rem;">
+                                                    @if (link.PrCreatedAt.HasValue)
+                                                    {
+                                                        <i class="bi bi-calendar3 me-1"></i>@link.PrCreatedAt.Value.ToLocalTime().ToString("MM/dd/yyyy HH:mm")
+                                                    }
+                                                    @if (!string.IsNullOrEmpty(link.CommentAuthor))
+                                                    {
+                                                        <span class="ms-2"><i class="bi bi-person me-1"></i>Mentioned by <strong>@link.CommentAuthor</strong></span>
+                                                    }
+                                                </div>
+                                            </div>
+                                            <button class="btn btn-sm btn-outline-secondary flex-shrink-0 summarize-pr-btn"
+                                                    data-pr-id="@link.Id" title="AI summarize code changes">
+                                                <i class="bi bi-stars"></i>
+                                            </button>
+                                            <button class="btn btn-sm btn-outline-danger flex-shrink-0 remove-pr-btn"
+                                                    data-pr-id="@link.Id" title="Remove this PR link">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </div>
+                                        <div class="ai-summary-result mt-2 d-none"></div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <div class="d-flex gap-2 align-items-end mt-2">
+                        <input type="text" id="manualPrUrl" class="form-control form-control-sm flex-grow-1"
+                               placeholder="https://github.com/org/repo/pull/123" />
+                        <button type="button" class="btn btn-outline-primary btn-sm flex-shrink-0" id="addManualPrBtn" data-task-id="@Model.Task.Id">
+                            <i class="bi bi-plus-lg me-1"></i>Add PR
+                        </button>
+                    </div>
+                    <div id="manualPrError" class="text-danger small mt-1 d-none"></div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Add Work Log ─────────────────────────────────────────── -->
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-header fw-semibold fs-6 bg-success text-white py-3">
+                <i class="bi bi-journal-plus me-2"></i>Add Work Log
+            </div>
+            <div class="card-body">
+                <form id="modalLogForm" novalidate>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Work Description</label>
+                        <textarea name="Note" id="workDescEditor" class="form-control" rows="5"
+                                  placeholder="Describe what you worked on...&#10;- Fixed the login bug&#10;- Updated UI styling"
+                                  style="font-family: monospace; resize: vertical;"></textarea>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3 align-items-end">
+                        <div>
+                            <label class="form-label fw-semibold">Date</label>
+                            <input type="date" name="LogDate" class="form-control" style="width:150px"
+                                   value="@DateTime.Today.ToString("yyyy-MM-dd")" />
+                        </div>
+                        <div>
+                            <label class="form-label fw-semibold">Hours</label>
+                            <input type="number" name="TimeHours" class="form-control" style="width:80px"
+                                   min="0" max="23" value="0" />
+                        </div>
+                        <div>
+                            <label class="form-label fw-semibold">Minutes</label>
+                            <input type="number" name="TimeMinutes" class="form-control" style="width:80px"
+                                   min="0" max="59" value="0" />
+                        </div>
+                        <div>
+                            <button type="submit" class="btn btn-success">
+                                <i class="bi bi-plus-circle me-1"></i>Save Log
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Work Log History ─────────────────────────────────────── -->
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-header fw-semibold fs-6 py-3 d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-clock-history me-2"></i>Work Log History</span>
+                <button class="btn btn-outline-secondary btn-sm" id="refreshJiraWorklogBtn" data-task-id="@Model.Task.Id">
+                    <i class="bi bi-arrow-clockwise me-1"></i>Refresh from Jira
+                </button>
+            </div>
+            <div class="card-body p-0" style="max-height:420px; overflow-y:auto;">
+                @if (!Model.Logs.Any())
+                {
+                    <p class="text-muted p-3 mb-0 fs-6">No logs yet.</p>
+                }
+                else
+                {
+                    <div class="list-group list-group-flush" id="logHistoryList">
+                        @foreach (var log in Model.Logs.OrderByDescending(l => l.LogDate))
+                        {
+                            <div class="list-group-item py-3" id="log-@log.Id">
+                                <!-- View mode -->
+                                <div class="log-view">
+                                    <div class="d-flex justify-content-between align-items-start mb-1">
+                                        <div class="flex-grow-1">
+                                            <span class="fw-semibold fs-6">@log.LogDate.ToString("MM/dd/yyyy")</span>
+                                            <span class="badge bg-secondary fs-6 ms-2">@log.TimeHours h @log.TimeMinutes m</span>
+                                        </div>
+                                        <div class="d-flex gap-1 flex-shrink-0 ms-2">
+                                            <button class="btn btn-sm btn-outline-secondary copy-log-btn"
+                                                    data-log-text="@(log.Note ?? "")" title="Copy work description">
+                                                <i class="bi bi-clipboard"></i>
+                                            </button>
+                                            <button class="btn btn-sm btn-outline-primary edit-log-btn"
+                                                    data-log-id="@log.Id" title="Edit this log">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <button class="btn btn-sm btn-outline-danger delete-log-btn"
+                                                    data-log-id="@log.Id" title="Delete this log">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    @if (!string.IsNullOrEmpty(log.Note))
+                                    {
+                                        <div class="mb-1 fs-6" style="white-space:pre-wrap;">@log.Note</div>
+                                    }
+                                    @if (!string.IsNullOrEmpty(log.WorkDone))
+                                    {
+                                        <p class="mb-0 fs-6 text-muted">@log.WorkDone</p>
+                                    }
+                                </div>
+                                <!-- Edit mode (hidden) -->
+                                <div class="log-edit d-none mt-2">
+                                    <div class="row g-2">
+                                        <div class="col-md-10">
+                                            <label class="form-label fw-semibold">Work Description</label>
+                                            <textarea class="form-control log-edit-note" rows="3" style="font-family:monospace">@log.Note</textarea>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold">Hrs</label>
+                                            <input type="number" class="form-control log-edit-hours" min="0" max="23" value="@log.TimeHours" />
+                                            <label class="form-label fw-semibold mt-1">Min</label>
+                                            <input type="number" class="form-control log-edit-minutes" min="0" max="59" value="@log.TimeMinutes" />
+                                        </div>
+                                        <div class="col-12 d-flex gap-2">
+                                            <button class="btn btn-success btn-sm save-log-edit-btn" data-log-id="@log.Id">
+                                                <i class="bi bi-check-lg me-1"></i>Save
+                                            </button>
+                                            <button class="btn btn-outline-secondary btn-sm cancel-log-edit-btn">
+                                                Cancel
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            <div id="jiraWorklogSection" class="d-none p-3 border-top">
+                <div class="fw-semibold mb-2 text-muted" style="font-size:.85rem;">TODAY'S JIRA WORKLOGS</div>
+                <div id="jiraWorklogContent"></div>
+            </div>
+        </div>
+    </div>
+
+</div>

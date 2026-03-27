@@ -1,0 +1,41 @@
+@model JiraTaskTracker.Web.Models.ViewModels.GitHubSettingsViewModel
+@{
+    ViewData["Title"] = "GitHub Settings";
+}
+
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <div class="card shadow-sm">
+            <div class="card-header bg-dark text-white fw-semibold">
+                <i class="bi bi-github me-2"></i>GitHub Integration Settings
+            </div>
+            <div class="card-body">
+                <div class="alert alert-info small">
+                    <i class="bi bi-info-circle me-2"></i>
+                    Generate a <strong>Personal Access Token (classic)</strong> at
+                    <strong>GitHub → Settings → Developer settings → Personal access tokens</strong>.
+                    Required scope: <code>repo</code> (to read pull requests from private repos) or
+                    <code>public_repo</code> for public repos only.
+                    The token is used to search for pull requests across the <strong>fullsteam-cps</strong> organization.
+                </div>
+
+                <form asp-action="GitHub" method="post">
+                    @Html.AntiForgeryToken()
+                    <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+
+                    <div class="mb-4">
+                        <label asp-for="GitHubToken" class="form-label fw-semibold">Personal Access Token</label>
+                        <input asp-for="GitHubToken" class="form-control" type="password"
+                               placeholder="ghp_••••••••••••••••••••••••••••••••••••••" autocomplete="off" />
+                        <div class="form-text">Your token is stored securely and only used to query the GitHub API.</div>
+                        <span asp-validation-for="GitHubToken" class="text-danger small"></span>
+                    </div>
+
+                    <button type="submit" class="btn btn-dark">
+                        <i class="bi bi-save me-1"></i>Save Settings
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

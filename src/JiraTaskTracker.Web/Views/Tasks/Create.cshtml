@@ -1,0 +1,71 @@
+@model JiraTaskTracker.Web.Models.ViewModels.ManualTaskViewModel
+@using JiraTaskTracker.Core.Models
+@{
+    ViewData["Title"] = "Add Task Manually";
+}
+
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <div class="card shadow-sm">
+            <div class="card-header bg-primary text-white fw-semibold">
+                <i class="bi bi-plus-circle me-2"></i>Add Jira Task Manually
+            </div>
+            <div class="card-body">
+                <form asp-action="Create" method="post">
+                    @Html.AntiForgeryToken()
+                    <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+
+                    <div class="mb-3">
+                        <label asp-for="JiraId" class="form-label fw-semibold">Jira ID <span class="text-danger">*</span></label>
+                        <input asp-for="JiraId" class="form-control" placeholder="e.g. PROJ-123" />
+                        <span asp-validation-for="JiraId" class="text-danger small"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <label asp-for="Title" class="form-label fw-semibold">Title <span class="text-danger">*</span></label>
+                        <input asp-for="Title" class="form-control" placeholder="Task title or summary" />
+                        <span asp-validation-for="Title" class="text-danger small"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <label asp-for="JiraUrl" class="form-label fw-semibold">Jira URL</label>
+                        <input asp-for="JiraUrl" class="form-control" placeholder="https://yourorg.atlassian.net/browse/PROJ-123" />
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label asp-for="Priority" class="form-label fw-semibold">Priority</label>
+                            <select asp-for="Priority" class="form-select"
+                                    asp-items="Html.GetEnumSelectList<TaskPriority>()"></select>
+                        </div>
+                        <div class="col-md-6">
+                            <label asp-for="BranchVersion" class="form-label fw-semibold">Branch / Version</label>
+                            <input asp-for="BranchVersion" class="form-control" placeholder="e.g. v2.3.0" />
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label asp-for="BranchName" class="form-label fw-semibold">Git Branch Name</label>
+                        <input asp-for="BranchName" class="form-control" placeholder="feature/PROJ-123-short-description" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label asp-for="Notes" class="form-label fw-semibold">Notes</label>
+                        <textarea asp-for="Notes" class="form-control" rows="3" placeholder="Personal notes…"></textarea>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-save me-1"></i>Save Task
+                        </button>
+                        <a asp-action="Index" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    @{await Html.RenderPartialAsync("_ValidationScriptsPartial");}
+}
