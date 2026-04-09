@@ -12,4 +12,5 @@ public interface IJiraService
     Task<(string AccountId, string DisplayName, string Email)?> GetCurrentUserAsync(User user, CancellationToken ct = default);
     Task<IReadOnlyList<JiraPrLinkDto>> GetCommentPrLinksAsync(string jiraId, User user, CancellationToken ct = default);
     Task<IReadOnlyList<JiraWorklogDto>> GetWorklogsAsync(string jiraId, User user, CancellationToken ct = default);
+    Task<IEnumerable<JiraIssueDto>> SearchIssuesAsync(string query, User user, CancellationToken ct = default);
 }

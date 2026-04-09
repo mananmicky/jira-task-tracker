@@ -6,12 +6,57 @@ using JiraTaskTracker.Core.Models;
 using JiraTaskTracker.Web.Models.ViewModels;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace JiraTaskTracker.Web.Controllers;
 
 public sealed class AccountController(IUserRepository userRepository) : Controller
 {
+    private int CurrentUserId =>
+        int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [Authorize, HttpGet]
+    public async Task<IActionResult> Profile()
+    {
+        var user = await userRepository.GetByIdAsync(CurrentUserId);
+        if (user is null) return NotFound();
+
+        var model = new ProfileViewModel
+        {
+            Username = user.Username,
+            Email = user.Email,
+            CreatedAt = user.CreatedAt
+        };
+        return View(model);
+    }
+
+    [Authorize, HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> ChangePassword(ProfileViewModel model)
+    {
+        var user = await userRepository.GetByIdAsync(CurrentUserId);
+        if (user is null) return NotFound();
+
+        // Repopulate display-only fields before returning on validation failure
+        model.Username = user.Username;
+        model.Email = user.Email;
+        model.CreatedAt = user.CreatedAt;
+
+        if (!ModelState.IsValid) return View("Profile", model);
+
+        if (!VerifyPassword(model.CurrentPassword, user.PasswordHash))
+        {
+            ModelState.AddModelError(nameof(model.CurrentPassword), "Current password is incorrect.");
+            return View("Profile", model);
+        }
+
+        user.PasswordHash = HashPassword(model.NewPassword);
+        await userRepository.UpdateAsync(user);
+
+        TempData["Success"] = "Password changed successfully.";
+        return RedirectToAction(nameof(Profile));
+    }
+
     [HttpGet]
     public IActionResult Login(string? returnUrl = null)
     {

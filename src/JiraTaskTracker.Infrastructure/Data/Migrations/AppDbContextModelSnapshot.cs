@@ -157,6 +157,9 @@ namespace JiraTaskTracker.Infrastructure.Data.Migrations
                     b.Property<bool>("IsManualEntry")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsNew")
+                        .HasColumnType("bit");
+
                     b.Property<string>("IssueType")
                         .IsRequired()
                         .HasMaxLength(100)

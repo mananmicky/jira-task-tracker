@@ -1,0 +1,135 @@
+@model JiraTaskTracker.Web.Models.ViewModels.ProfileViewModel
+@{
+    ViewData["Title"] = "Profile";
+}
+
+<div class="row justify-content-center g-4">
+    <div class="col-md-7 col-lg-6">
+
+        @* Account Info Card *@
+        <div class="card shadow-sm mb-4">
+            <div class="card-header bg-primary text-white fw-semibold">
+                <i class="bi bi-person-circle me-2"></i>Account Information
+            </div>
+            <div class="card-body">
+                <div class="d-flex align-items-center gap-3 mb-4">
+                    <div class="d-flex align-items-center justify-content-center rounded-circle bg-primary text-white fw-bold flex-shrink-0"
+                         style="width:56px;height:56px;font-size:1.5rem;">
+                        @Model.Username.Substring(0, 1).ToUpper()
+                    </div>
+                    <div>
+                        <div class="fw-semibold fs-5">@Model.Username</div>
+                        <div class="text-muted" style="font-size:0.88rem;">@Model.Email</div>
+                        <div class="text-muted" style="font-size:0.78rem;">
+                            <i class="bi bi-calendar3 me-1"></i>Member since @Model.CreatedAt.ToString("MMMM d, yyyy")
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-2">
+                    <div class="col-sm-6">
+                        <div class="p-3 rounded" style="background:var(--bg); border:1px solid var(--border);">
+                            <div class="text-muted mb-1" style="font-size:0.75rem; text-transform:uppercase; letter-spacing:.04em;">Username</div>
+                            <div class="fw-semibold" style="font-size:0.92rem;">@Model.Username</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="p-3 rounded" style="background:var(--bg); border:1px solid var(--border);">
+                            <div class="text-muted mb-1" style="font-size:0.75rem; text-transform:uppercase; letter-spacing:.04em;">Email</div>
+                            <div class="fw-semibold" style="font-size:0.92rem; word-break:break-word;">@Model.Email</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @* Change Password Card *@
+        <div class="card shadow-sm">
+            <div class="card-header fw-semibold" style="background:linear-gradient(135deg,#1a2035,#2a3565); color:#fff;">
+                <i class="bi bi-shield-lock me-2"></i>Change Password
+            </div>
+            <div class="card-body">
+                <form asp-action="ChangePassword" method="post">
+                    @Html.AntiForgeryToken()
+                    <div asp-validation-summary="ModelOnly" class="alert alert-danger small py-2 px-3 mb-3 d-none" id="validationSummary"></div>
+
+                    <div class="mb-3">
+                        <label asp-for="CurrentPassword" class="form-label fw-semibold">
+                            Current Password <span class="text-danger">*</span>
+                        </label>
+                        <div class="input-group">
+                            <input asp-for="CurrentPassword" class="form-control" type="password"
+                                   placeholder="Enter current password" autocomplete="current-password" />
+                            <button class="btn btn-outline-secondary toggle-pw" type="button" tabindex="-1"
+                                    data-target="CurrentPassword">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                        <span asp-validation-for="CurrentPassword" class="text-danger small"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <label asp-for="NewPassword" class="form-label fw-semibold">
+                            New Password <span class="text-danger">*</span>
+                        </label>
+                        <div class="input-group">
+                            <input asp-for="NewPassword" class="form-control" type="password"
+                                   placeholder="At least 6 characters" autocomplete="new-password" id="newPwInput" />
+                            <button class="btn btn-outline-secondary toggle-pw" type="button" tabindex="-1"
+                                    data-target="NewPassword">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                        <span asp-validation-for="NewPassword" class="text-danger small"></span>
+                    </div>
+
+                    <div class="mb-4">
+                        <label asp-for="ConfirmNewPassword" class="form-label fw-semibold">
+                            Confirm New Password <span class="text-danger">*</span>
+                        </label>
+                        <div class="input-group">
+                            <input asp-for="ConfirmNewPassword" class="form-control" type="password"
+                                   placeholder="Repeat new password" autocomplete="new-password" id="confirmPwInput" />
+                            <button class="btn btn-outline-secondary toggle-pw" type="button" tabindex="-1"
+                                    data-target="ConfirmNewPassword">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                        <span asp-validation-for="ConfirmNewPassword" class="text-danger small"></span>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-lg me-1"></i>Update Password
+                        </button>
+                        <a asp-controller="Tasks" asp-action="Index" class="btn btn-outline-secondary">
+                            Cancel
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+@section Scripts {
+<script>
+// Show/hide password toggles
+document.querySelectorAll('.toggle-pw').forEach(btn => {
+    btn.addEventListener('click', function () {
+        const input = document.getElementById(this.dataset.target);
+        if (!input) return;
+        const isText = input.type === 'text';
+        input.type = isText ? 'password' : 'text';
+        this.querySelector('i').className = isText ? 'bi bi-eye' : 'bi bi-eye-slash';
+    });
+});
+
+// Show validation summary if there are errors
+const summary = document.getElementById('validationSummary');
+if (summary && summary.querySelector('li')) {
+    summary.classList.remove('d-none');
+}
+</script>
+}

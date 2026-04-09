@@ -36,196 +36,293 @@
     };
 }
 
-<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-    <div>
-        <h4 class="mb-0 fw-bold">
-            <i class="bi bi-list-task me-2 text-primary"></i>
-            My Open Tasks
-        </h4>
-        @if (Model.LastSyncedAt.HasValue)
-        {
-            <small class="text-muted">Last synced: @Model.LastSyncedAt.Value.ToLocalTime().ToString("HH:mm")</small>
-        }
+<!-- ── Page Header ─────────────────────────────────────────────── -->
+<div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+    <div class="d-flex align-items-center gap-3 flex-wrap">
+        <div>
+            <h5 class="mb-0 fw-bold" style="color:var(--text);">My Open Tasks</h5>
+            @if (Model.LastSyncedAt.HasValue)
+            {
+                <div class="text-muted" style="font-size:0.82rem; margin-top:1px;">
+                    <i class="bi bi-clock me-1"></i>Synced @Model.LastSyncedAt.Value.ToLocalTime().ToString("HH:mm")
+                </div>
+            }
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <span class="stat-pill"><strong>@Model.Tasks.Count()</strong> open</span>
+        </div>
     </div>
     <div class="d-flex gap-2">
-        <form asp-action="Refresh" method="post">
-            @Html.AntiForgeryToken()
-            <button type="submit" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-arrow-clockwise me-1"></i>Refresh
-            </button>
-        </form>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="syncJiraBtn">
+            <i class="bi bi-arrow-clockwise me-1"></i>Sync Jira
+        </button>
         <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addTaskModal">
             <i class="bi bi-plus-lg me-1"></i>Add Task
         </button>
     </div>
 </div>
 
+<!-- ── Search ──────────────────────────────────────────────────── -->
 <div class="mb-3">
-    <div class="input-group input-group-sm" style="max-width:400px;">
-        <span class="input-group-text"><i class="bi bi-search"></i></span>
-        <input type="text" id="taskSearchInput" class="form-control" placeholder="Search by Jira ID or title…" />
-        <button type="button" class="btn btn-outline-secondary" id="taskSearchClear"><i class="bi bi-x-lg"></i></button>
+    <div class="input-group input-group-sm search-bar" style="max-width:380px;">
+        <span class="input-group-text border-end-0"><i class="bi bi-search text-muted"></i></span>
+        <input type="text" id="taskSearchInput" class="form-control border-start-0 ps-0"
+               placeholder="Search by Jira ID or title…" />
+        <button type="button" class="btn btn-outline-secondary" id="taskSearchClear">
+            <i class="bi bi-x-lg"></i>
+        </button>
     </div>
 </div>
 
 @if (!Model.Tasks.Any())
 {
     <div class="text-center py-5">
-        <i class="bi bi-inbox display-1 text-muted"></i>
-        <p class="text-muted mt-3">No open tasks. Click <strong>Refresh</strong> to pull from Jira or <strong>Add Task</strong> to add one manually.</p>
+        <div class="rounded-circle bg-white d-inline-flex align-items-center justify-content-center shadow-sm mb-3"
+             style="width:72px;height:72px;">
+            <i class="bi bi-inbox fs-2 text-muted"></i>
+        </div>
+        <p class="text-muted mb-0" style="font-size:0.95rem;">No open tasks.</p>
+        <p class="text-muted mt-1" style="font-size:0.88rem;">Click <strong>Sync Jira</strong> to pull from Jira or <strong>Add Task</strong> to add manually.</p>
     </div>
 }
 else
 {
-    <div class="table-responsive shadow-sm rounded" style="max-height: 50vh; overflow-y: auto;">
-        <table class="table table-bordered table-hover align-middle mb-0 fs-6" id="taskTable">
-            <thead class="thead-soft" style="position: sticky; top: 0; z-index: 2;">
+    var selectedTasks = Model.Tasks.Where(t => t.IsSelectedForToday).ToList();
+    var openTasks     = Model.Tasks.Where(t => !t.IsSelectedForToday).ToList();
+
+    <div class="table-responsive shadow-sm rounded border">
+        <table class="table table-bordered table-hover mb-0 align-middle fs-6" id="taskTable">
+            <thead class="thead-soft" style="position:sticky;top:0;z-index:2;">
                 <tr>
-                    <th style="width:32px"></th>
                     <th class="text-center" style="width:50px">Select</th>
-                    <th class="sortable" data-col="2" style="width:100px">Type <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
-                    <th class="sortable" data-col="3" style="width:120px">Version <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
-                    <th class="sortable" data-col="4" style="width:120px">Priority <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
-                    <th class="sortable" data-col="5">Jira # <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
-                    <th class="sortable" data-col="6" style="width:150px">Status <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
-                    <th class="sortable" data-col="7" style="width:210px">Branch Name <i class="bi bi-chevron-expand sort-icon ms-1"></i></th>
-                    <th style="width:100px" class="text-center">Actions</th>
+                    <th style="width:90px">Type</th>
+                    <th style="width:110px">Version</th>
+                    <th style="width:110px">Priority</th>
+                    <th>Jira #</th>
+                    <th style="width:150px">Status</th>
+                    <th style="width:210px">Branch Name</th>
+                    <th style="width:120px" class="text-center">Actions</th>
                 </tr>
             </thead>
             <tbody>
-                @foreach (var task in Model.Tasks)
+                @if (selectedTasks.Any())
                 {
-                    var (pIcon, pColor, pLabel) = PriorityDisplay(task.Priority);
-                    <tr class="@StatusClass(task.JiraStatus) @(task.IsSelectedForToday ? "row-selected" : "")" data-task-id="@task.Id" data-priority="@((int)task.Priority)" data-time-hours="@task.TimeHours" data-time-minutes="@task.TimeMinutes" data-notes="@(task.Notes ?? "")">
-                        <td class="drag-handle text-center text-muted" style="cursor:grab; user-select:none; width:32px;">
-                            <i class="bi bi-grip-vertical"></i>
-                        </td>
-                        <td class="text-center">
-                            <input type="checkbox" class="form-check-input task-select-checkbox"
-                                   @(task.IsSelectedForToday ? "checked" : "")
-                                   data-task-id="@task.Id" />
-                        </td>
-                        <td>
-                            @if (!string.IsNullOrEmpty(task.IssueType))
-                            {
-                                <span class="badge rounded-pill issue-type-badge issue-type-@task.IssueType.ToLower().Replace(" ", "-")">
-                                    <i class="bi @IssueTypeIcon(task.IssueType) me-1"></i>@task.IssueType
+                    <tr>
+                        <td colspan="8" class="py-2 px-3" style="background:#dcfce7;border-top:2px solid #86efac;border-bottom:1px solid #86efac;">
+                            <div class="d-flex align-items-center gap-3">
+                                <span class="fw-semibold" style="font-size:0.95rem;color:#166534;">
+                                    <i class="bi bi-check2-circle me-2 opacity-75"></i>Working Today
                                 </span>
-                            }
-                        </td>
-                        <td class="text-truncate" style="max-width:120px" title="@task.BranchVersion">
-                            <span class="version-label">@task.BranchVersion</span>
-                        </td>
-                        <td>
-                            <span style="color:@pColor; font-weight:600; white-space:nowrap;">
-                                <i class="bi @pIcon me-1"></i>@pLabel
-                            </span>
-                        </td>
-                        <td style="max-width:380px">
-                            <div class="d-flex align-items-center gap-1 flex-wrap">
-                                <a href="@task.JiraUrl" target="_blank"
-                                   class="fw-semibold text-decoration-none jira-title-text"
-                                   title="@task.JiraId – @task.Title">
-                                    @task.JiraId – @task.Title
-                                </a>
-                                <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
-                                <button class="btn btn-sm btn-outline-secondary copy-task-desc-btn flex-shrink-0"
-                                        title="task description"
-                                        data-task-id="@task.Id"
-                                        data-jira-id="@task.JiraId"
-                                        data-title="@task.Title"
-                                        data-jira-url="@task.JiraUrl">
-                                    <i class="bi bi-clipboard"></i>
-                                </button>
-                                <button class="btn btn-sm btn-outline-success quick-log-btn flex-shrink-0"
-                                        title="Add work log"
-                                        data-task-id="@task.Id"
-                                        data-jira-id="@task.JiraId"
-                                        data-title="@task.Title"
-                                        data-jira-url="@task.JiraUrl">
-                                    <i class="bi bi-journal-plus"></i>
-                                </button>
+                                <span class="badge rounded-pill" style="background:#bbf7d0;color:#166534;font-size:0.78rem;font-weight:600;">@selectedTasks.Count task(s)</span>
                             </div>
                         </td>
-                        <td>
-                            <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
-                                @task.JiraStatus
-                            </span>
-                        </td>
-                        <td>
-                            @if (!string.IsNullOrEmpty(task.BranchName))
-                            {
+                    </tr>
+                    @foreach (var task in selectedTasks)
+                    {
+                        var (pIcon, pColor, pLabel) = PriorityDisplay(task.Priority);
+                        <tr class="@StatusClass(task.JiraStatus) row-selected @(task.IsNew ? "task-new" : "")"
+                            data-task-id="@task.Id" data-is-new="@(task.IsNew ? "true" : "false")"
+                            data-priority="@((int)task.Priority)" data-time-hours="@task.TimeHours"
+                            data-time-minutes="@task.TimeMinutes" data-notes="@(task.Notes ?? "")">
+                            <td class="text-center">
+                                <input type="checkbox" class="form-check-input task-select-checkbox" checked
+                                       data-task-id="@task.Id" />
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(task.IssueType))
+                                {
+                                    <span class="badge rounded-pill issue-type-badge issue-type-@task.IssueType.ToLower().Replace(" ", "-")">
+                                        <i class="bi @IssueTypeIcon(task.IssueType) me-1"></i>@task.IssueType
+                                    </span>
+                                }
+                            </td>
+                            <td class="text-truncate" style="max-width:110px" title="@task.BranchVersion">
+                                <span class="version-label">@task.BranchVersion</span>
+                            </td>
+                            <td>
+                                <span style="color:@pColor;font-weight:600;white-space:nowrap;">
+                                    <i class="bi @pIcon me-1"></i>@pLabel
+                                </span>
+                            </td>
+                            <td style="max-width:360px">
                                 <div class="d-flex align-items-center gap-1">
-                                    <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
-                                    <button class="btn btn-sm btn-outline-secondary py-0 px-1 copy-btn"
-                                            data-copy="@task.BranchName" title="Copy branch name">
+                                    @if (task.IsNew)
+                                    {
+                                        <span class="badge task-new-badge me-1" style="background:#f59e0b;color:#1a1f36;font-size:.72rem;" title="Newly assigned">NEW</span>
+                                    }
+                                    <a href="@task.JiraUrl" target="_blank"
+                                       class="fw-semibold text-decoration-none jira-title-text"
+                                       title="@task.JiraId – @task.Title">
+                                        @task.JiraId – @task.Title
+                                    </a>
+                                    <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
+                                    <button class="btn btn-sm btn-outline-secondary copy-task-desc-btn flex-shrink-0"
+                                            title="Copy task title &amp; link"
+                                            data-task-id="@task.Id" data-jira-id="@task.JiraId"
+                                            data-title="@task.Title" data-jira-url="@task.JiraUrl">
                                         <i class="bi bi-clipboard"></i>
                                     </button>
                                 </div>
-                            }
-                        </td>
-                        <td class="text-center">
-                            <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
-                                    data-task-id="@task.Id" title="View / Edit Details">
-                                <i class="bi bi-pencil-square"></i>
-                            </button>
-                            <form asp-action="Delete" asp-route-id="@task.Id" method="post"
-                                  style="display:inline" onsubmit="return confirm('Delete this task?')">
-                                @Html.AntiForgeryToken()
-                                <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
+                            </td>
+                            <td>
+                                <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
+                                    @task.JiraStatus
+                                </span>
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(task.BranchName))
+                                {
+                                    <div class="d-flex align-items-center gap-1">
+                                        <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
+                                        <button class="btn btn-sm btn-outline-secondary copy-btn"
+                                                data-copy="@task.BranchName" title="Copy branch name">
+                                            <i class="bi bi-clipboard"></i>
+                                        </button>
+                                    </div>
+                                }
+                            </td>
+                            <td class="text-center" style="white-space:nowrap;">
+                                <button class="btn btn-sm btn-outline-success quick-log-btn" title="Add work log"
+                                        data-task-id="@task.Id" data-jira-id="@task.JiraId"
+                                        data-title="@task.Title" data-jira-url="@task.JiraUrl">
+                                    <i class="bi bi-journal-plus"></i>
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
+                                        data-task-id="@task.Id" title="View / Edit Details">
+                                    <i class="bi bi-pencil-square"></i>
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-danger ajax-delete-btn"
+                                        data-task-id="@task.Id" data-task-label="@task.JiraId" title="Remove">
                                     <i class="bi bi-trash"></i>
                                 </button>
-                            </form>
+                            </td>
+                        </tr>
+                    }
+                }
+
+                @if (openTasks.Any())
+                {
+                    <tr>
+                        <td colspan="8" class="py-2 px-3" style="background:#eef1fb;border-top:2px solid #c5d1fb;border-bottom:1px solid #c5d1fb;">
+                            <div class="d-flex align-items-center gap-3">
+                                <span class="fw-semibold" style="font-size:0.95rem;color:#3451d1;">
+                                    <i class="bi bi-inbox me-2 opacity-75"></i>Open Tasks
+                                </span>
+                                <span class="badge rounded-pill" style="background:#dce4ff;color:#3451d1;font-size:0.78rem;font-weight:600;">@openTasks.Count task(s)</span>
+                            </div>
                         </td>
                     </tr>
+                    @foreach (var task in openTasks)
+                    {
+                        var (pIcon, pColor, pLabel) = PriorityDisplay(task.Priority);
+                        <tr class="@StatusClass(task.JiraStatus) @(task.IsNew ? "task-new" : "")"
+                            data-task-id="@task.Id" data-is-new="@(task.IsNew ? "true" : "false")"
+                            data-priority="@((int)task.Priority)" data-time-hours="@task.TimeHours"
+                            data-time-minutes="@task.TimeMinutes" data-notes="@(task.Notes ?? "")">
+                            <td class="text-center">
+                                <input type="checkbox" class="form-check-input task-select-checkbox"
+                                       data-task-id="@task.Id" />
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(task.IssueType))
+                                {
+                                    <span class="badge rounded-pill issue-type-badge issue-type-@task.IssueType.ToLower().Replace(" ", "-")">
+                                        <i class="bi @IssueTypeIcon(task.IssueType) me-1"></i>@task.IssueType
+                                    </span>
+                                }
+                            </td>
+                            <td class="text-truncate" style="max-width:110px" title="@task.BranchVersion">
+                                <span class="version-label">@task.BranchVersion</span>
+                            </td>
+                            <td>
+                                <span style="color:@pColor;font-weight:600;white-space:nowrap;">
+                                    <i class="bi @pIcon me-1"></i>@pLabel
+                                </span>
+                            </td>
+                            <td style="max-width:360px">
+                                <div class="d-flex align-items-center gap-1">
+                                    @if (task.IsNew)
+                                    {
+                                        <span class="badge task-new-badge me-1" style="background:#f59e0b;color:#1a1f36;font-size:.72rem;" title="Newly assigned">NEW</span>
+                                    }
+                                    <a href="@task.JiraUrl" target="_blank"
+                                       class="fw-semibold text-decoration-none jira-title-text"
+                                       title="@task.JiraId – @task.Title">
+                                        @task.JiraId – @task.Title
+                                    </a>
+                                    <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
+                                    <button class="btn btn-sm btn-outline-secondary copy-task-desc-btn flex-shrink-0"
+                                            title="Copy task title &amp; link"
+                                            data-task-id="@task.Id" data-jira-id="@task.JiraId"
+                                            data-title="@task.Title" data-jira-url="@task.JiraUrl">
+                                        <i class="bi bi-clipboard"></i>
+                                    </button>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
+                                    @task.JiraStatus
+                                </span>
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(task.BranchName))
+                                {
+                                    <div class="d-flex align-items-center gap-1">
+                                        <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
+                                        <button class="btn btn-sm btn-outline-secondary copy-btn"
+                                                data-copy="@task.BranchName" title="Copy branch name">
+                                            <i class="bi bi-clipboard"></i>
+                                        </button>
+                                    </div>
+                                }
+                            </td>
+                            <td class="text-center" style="white-space:nowrap;">
+                                <button class="btn btn-sm btn-outline-success quick-log-btn" title="Add work log"
+                                        data-task-id="@task.Id" data-jira-id="@task.JiraId"
+                                        data-title="@task.Title" data-jira-url="@task.JiraUrl">
+                                    <i class="bi bi-journal-plus"></i>
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
+                                        data-task-id="@task.Id" title="View / Edit Details">
+                                    <i class="bi bi-pencil-square"></i>
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-danger ajax-delete-btn"
+                                        data-task-id="@task.Id" data-task-label="@task.JiraId" title="Remove">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    }
                 }
             </tbody>
         </table>
     </div>
 
-    <div class="mt-2 text-muted">
-        @Model.Tasks.Count() open task(s) — Selected today: @Model.Tasks.Count(t => t.IsSelectedForToday)
+    <div class="mt-2 text-muted" style="font-size:0.85rem;">
+        <i class="bi bi-info-circle me-1"></i>@Model.Tasks.Count() open &nbsp;·&nbsp; @selectedTasks.Count working today
     </div>
 }
 
 <!-- ── Review Requested Pull Requests ──────────────────────── -->
 <div class="mt-4" id="reviewPRsSection">
     <div class="d-flex align-items-center justify-content-between mb-2">
-        <h6 class="fw-semibold text-muted mb-0">
-            <i class="bi bi-git me-1"></i>Pull Requests – Review Requested
-        </h6>
+        <span class="section-label"><i class="bi bi-git me-1"></i>Review Requested</span>
         <button class="btn btn-outline-secondary btn-sm" id="loadReviewPRsBtn">
-            <i class="bi bi-arrow-clockwise me-1"></i>Load
+            <i class="bi bi-arrow-clockwise me-1"></i>Load PRs
         </button>
     </div>
     <div id="reviewPRsContent">
-        <p class="text-muted small">Click <strong>Load</strong> to fetch PRs awaiting your review.</p>
+        <p class="text-muted" style="font-size:0.88rem;">Click <strong>Load PRs</strong> to fetch pull requests awaiting your review.</p>
     </div>
 </div>
 
 <!-- ── Past Tasks ─────────────────────────────────────────────── -->
 <div class="mt-4">
     <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
-        <h6 class="fw-semibold text-muted mb-0">
-            <i class="bi bi-clock-history me-1"></i>Past Tasks
-        </h6>
-        <div class="d-flex align-items-center gap-2">
-            @if (Model.HistoryPage > 1)
-            {
-                <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage - 1 })"
-                   class="btn btn-sm btn-outline-secondary">
-                    <i class="bi bi-chevron-left me-1"></i>Newer
-                </a>
-            }
-            <span class="text-muted" style="font-size:.85rem;">Page @Model.HistoryPage</span>
-            @if (Model.HasOlderHistory)
-            {
-                <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage + 1 })"
-                   class="btn btn-sm btn-outline-secondary">
-                    Older<i class="bi bi-chevron-right ms-1"></i>
-                </a>
-            }
-        </div>
+        <span class="section-label"><i class="bi bi-clock-history me-1"></i>Work History</span>
+        <button class="btn btn-sm btn-outline-primary" id="addToHistoryBtn">
+            <i class="bi bi-plus-circle me-1"></i>Add to History
+        </button>
     </div>
 
     @if (!Model.RecentGroups.Any())
@@ -234,132 +331,110 @@ else
     }
     else
     {
-        <div class="accordion" id="recentAccordion">
-            @foreach (var (date, dayTasks) in Model.RecentGroups)
-            {
-                var accordionId = $"day-{date:yyyyMMdd}";
-                // Sum hours/minutes from Work Log entries matching the task date
-                int totalH = 0, totalM = 0;
-                foreach (var t in dayTasks)
-                {
-                    var logsForDate = t.TaskLogs.Where(l => l.LogDate.Date == date.Date).ToList();
-                    totalH += logsForDate.Sum(l => l.TimeHours);
-                    totalM += logsForDate.Sum(l => l.TimeMinutes);
-                }
-                totalH += totalM / 60;
-                totalM = totalM % 60;
-                <div class="accordion-item border mb-2 rounded shadow-sm">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button" type="button"
-                                data-bs-toggle="collapse" data-bs-target="#@accordionId">
-                            <span class="fw-bold fs-6 me-3">@date.ToString("dddd, MMMM d, yyyy")</span>
-                            <span class="badge bg-secondary me-2">@dayTasks.Count task(s)</span>
-                            <span class="text-muted">@totalH h @totalM m logged</span>
-                        </button>
-                    </h2>
-                    <div id="@accordionId" class="accordion-collapse collapse show">
-                        <div class="accordion-body p-0">
-                            <div class="table-responsive">
-                                <table class="table table-bordered table-hover mb-0 align-middle fs-6">
-                                    <thead class="thead-soft" style="position: sticky; top: 0; z-index: 2;">
-                                        <tr>
-                                            <th style="width:120px">Priority</th>
-                                            <th>Jira #</th>
-                                            <th style="width:150px">Status</th>
-                                            <th style="width:65px" class="text-center">Hrs</th>
-                                            <th style="width:65px" class="text-center">Min</th>
-                                            <th style="width:210px">Branch Name</th>
-                                            <th style="width:100px" class="text-center"></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        @foreach (var task in dayTasks)
-                                        {
-                                            <tr class="@StatusClass(task.JiraStatus)" data-task-id="@task.Id" data-date="@date.ToString("yyyy-MM-dd")">
-                                                <td>
-                                                    @{ var (icon, color, label) = PriorityDisplay(task.Priority); }
-                                                    <span style="color:@color; font-weight:600; white-space:nowrap;">
-                                                        <i class="bi @icon me-1"></i>@label
-                                                    </span>
-                                                </td>
-                                                <td style="max-width:340px">
-                                                    <div class="d-flex align-items-center gap-1">
-                                                        <a href="@task.JiraUrl" target="_blank"
-                                                           class="fw-semibold text-decoration-none jira-title-text"
-                                                           title="@task.JiraId – @task.Title">
-                                                            @task.JiraId – @task.Title
-                                                        </a>
-                                                        <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
-                                                    </div>
-                                                </td>
-                                                <td>
-                                                    <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
-                                                        @task.JiraStatus
-                                                    </span>
-                                                </td>
-                                                @{
-                                                    var dayLogs = task.TaskLogs.Where(l => l.LogDate.Date == date.Date).ToList();
-                                                    var logH = dayLogs.Sum(l => l.TimeHours) + dayLogs.Sum(l => l.TimeMinutes) / 60;
-                                                    var logM = dayLogs.Sum(l => l.TimeMinutes) % 60;
-                                                }
-                                                <td class="text-center" data-log-hrs>@logH</td>
-                                                <td class="text-center" data-log-mins>@logM</td>
-                                                <td>
-                                                    @if (!string.IsNullOrEmpty(task.BranchName))
-                                                    {
-                                                        <div class="d-flex align-items-center gap-1">
-                                                            <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
-                                                            <button class="btn btn-sm btn-outline-secondary py-0 px-1 copy-btn"
-                                                                    data-copy="@task.BranchName" title="Copy branch name">
-                                                                <i class="bi bi-clipboard"></i>
-                                                            </button>
-                                                        </div>
-                                                    }
-                                                </td>
-                                                <td class="text-center">
-                                                    <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
-                                                            data-task-id="@task.Id" title="View / Edit Details">
-                                                        <i class="bi bi-pencil-square"></i>
-                                                    </button>
-                                                    <form asp-action="Delete" asp-route-id="@task.Id" method="post"
-                                                          style="display:inline" onsubmit="return confirm('Delete this task?')">
-                                                        @Html.AntiForgeryToken()
-                                                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
-                                                            <i class="bi bi-trash"></i>
-                                                        </button>
-                                                    </form>
-                                                </td>
-                                            </tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            }
+        <div class="table-responsive shadow-sm rounded border">
+            <table class="table table-bordered table-hover mb-0 align-middle fs-6" id="historyTable">
+                <thead class="thead-soft" style="position:sticky;top:0;z-index:2;">
+                    <tr>
+                        <th style="width:90px">Type</th>
+                        <th style="width:100px">Version</th>
+                        <th style="width:110px">Priority</th>
+                        <th>Jira #</th>
+                        <th style="width:150px">Status</th>
+                        <th style="width:65px" class="text-center">Hrs</th>
+                        <th style="width:65px" class="text-center">Min</th>
+                        <th style="width:210px">Branch Name</th>
+                        <th style="width:110px" class="text-center"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (date, dayTasks) in Model.RecentGroups)
+                    {
+                        var dayTotalMin = dayTasks.SelectMany(t => t.TaskLogs).Where(l => l.LogDate.Date == date.Date).Sum(l => l.TimeHours * 60 + l.TimeMinutes);
+                        int totalH = dayTotalMin / 60;
+                        int totalM = dayTotalMin % 60;
+                        <tr class="history-date-header">
+                            <td colspan="9" class="py-2 px-3" style="background:#eef1fb;border-top:2px solid #c5d1fb;border-bottom:1px solid #c5d1fb;">
+                                <div class="d-flex align-items-center gap-3">
+                                    <span class="fw-semibold" style="font-size:0.95rem;color:#3451d1;">
+                                        <i class="bi bi-calendar3 me-2 opacity-75"></i>@date.ToString("dddd, MMMM d, yyyy")
+                                    </span>
+                                    <span class="badge rounded-pill" style="background:#dce4ff;color:#3451d1;font-size:0.78rem;font-weight:600;">@dayTasks.Count task(s)</span>
+                                    <span class="text-muted" style="font-size:0.85rem;"><i class="bi bi-clock me-1"></i>@totalH h @totalM m</span>
+                                </div>
+                            </td>
+                        </tr>
+                        @foreach (var task in dayTasks)
+                        {
+                            <tr class="@StatusClass(task.JiraStatus)" data-task-id="@task.Id" data-date="@date.ToString("yyyy-MM-dd")">
+                                <td>
+                                    @if (!string.IsNullOrEmpty(task.IssueType))
+                                    {
+                                        <span class="badge rounded-pill issue-type-badge issue-type-@task.IssueType.ToLower().Replace(" ", "-")">
+                                            <i class="bi @IssueTypeIcon(task.IssueType) me-1"></i>@task.IssueType
+                                        </span>
+                                    }
+                                </td>
+                                <td class="text-truncate" style="max-width:100px" title="@task.BranchVersion">
+                                    <span class="version-label">@task.BranchVersion</span>
+                                </td>
+                                <td>
+                                    @{ var (icon, color, label) = PriorityDisplay(task.Priority); }
+                                    <span style="color:@color; font-weight:600; white-space:nowrap;">
+                                        <i class="bi @icon me-1"></i>@label
+                                    </span>
+                                </td>
+                                <td style="max-width:340px">
+                                    <div class="d-flex align-items-center gap-1">
+                                        <a href="@task.JiraUrl" target="_blank"
+                                           class="fw-semibold text-decoration-none jira-title-text"
+                                           title="@task.JiraId – @task.Title">
+                                            @task.JiraId – @task.Title
+                                        </a>
+                                        <button class="btn btn-sm btn-outline-secondary jira-select-btn flex-shrink-0 ms-auto" title="Highlight text">Highlight</button>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="badge status-badge fs-6 @StatusClass(task.JiraStatus)">
+                                        @task.JiraStatus
+                                    </span>
+                                </td>
+                                @{
+                                    var allTaskLogs = task.TaskLogs.Where(l => l.LogDate.Date == date.Date).ToList();
+                                    var totalTaskMin = allTaskLogs.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
+                                    var logH = totalTaskMin / 60;
+                                    var logM = totalTaskMin % 60;
+                                }
+                                <td class="text-center log-hrs-cell" data-task-id="@task.Id" data-date="@date.ToString("yyyy-MM-dd")">@logH</td>
+                                <td class="text-center log-mins-cell" data-task-id="@task.Id" data-date="@date.ToString("yyyy-MM-dd")">@logM</td>
+                                <td>
+                                    @if (!string.IsNullOrEmpty(task.BranchName))
+                                    {
+                                        <div class="d-flex align-items-center gap-1">
+                                            <code class="text-truncate" style="max-width:150px" title="@task.BranchName">@task.BranchName</code>
+                                            <button class="btn btn-sm btn-outline-secondary copy-btn"
+                                                    data-copy="@task.BranchName" title="Copy branch name">
+                                                <i class="bi bi-clipboard"></i>
+                                            </button>
+                                        </div>
+                                    }
+                                </td>
+                                <td class="text-center" style="white-space:nowrap;">
+                                    <button type="button" class="btn btn-sm btn-outline-info edit-task-btn"
+                                            data-task-id="@task.Id" title="View / Edit Details">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger ajax-delete-btn"
+                                            data-task-id="@task.Id" data-task-label="@task.JiraId" title="Remove">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
         </div>
 
-        @if (Model.HistoryPage > 1 || Model.HasOlderHistory)
-        {
-            <div class="d-flex justify-content-center gap-2 mt-3">
-                @if (Model.HistoryPage > 1)
-                {
-                    <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage - 1 })"
-                       class="btn btn-outline-secondary">
-                        <i class="bi bi-chevron-left me-1"></i>Newer
-                    </a>
-                }
-                <span class="btn btn-light disabled">Page @Model.HistoryPage</span>
-                @if (Model.HasOlderHistory)
-                {
-                    <a href="@Url.Action("Index", new { historyPage = Model.HistoryPage + 1 })"
-                       class="btn btn-outline-secondary">
-                        Older<i class="bi bi-chevron-right ms-1"></i>
-                    </a>
-                }
-            </div>
-        }
     }
 </div>
 
@@ -367,9 +442,9 @@ else
 <div class="modal fade" id="addTaskModal" tabindex="-1" aria-labelledby="addTaskModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
-            <div class="modal-header bg-primary text-white">
-                <h5 class="modal-title" id="addTaskModalLabel">
-                    <i class="bi bi-plus-circle me-2"></i>Add Jira Task
+            <div class="modal-header text-white" style="background:linear-gradient(135deg,#4361ee,#2f44c4);">
+                <h5 class="modal-title fw-semibold" id="addTaskModalLabel">
+                    <i class="bi bi-plus-circle me-2 opacity-75"></i>Add Jira Task
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
@@ -427,7 +502,7 @@ else
 <div class="modal fade" id="editTaskModal" tabindex="-1" aria-labelledby="editTaskModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
-            <div class="modal-header text-white" style="background-color:#4a90d9;">
+            <div class="modal-header text-white" style="background:linear-gradient(135deg,#4a90d9,#2f6dbf);">
                 <h5 class="modal-title fw-semibold" id="editTaskModalLabel">
                     <i class="bi bi-pencil-square me-2"></i>Task Details
                 </h5>
@@ -436,6 +511,69 @@ else
             <div class="modal-body" id="editTaskModalBody">
                 <div class="text-center py-4">
                     <div class="spinner-border text-primary" role="status"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Add to History Modal ───────────────────────────────────── -->
+<div class="modal fade" id="addToHistoryModal" tabindex="-1" aria-labelledby="addToHistoryModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header text-white" style="background:linear-gradient(135deg,#4361ee,#2f44c4);">
+                <h5 class="modal-title fw-semibold" id="addToHistoryModalLabel">
+                    <i class="bi bi-clock-history me-2 opacity-75"></i>Add Task to History
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <!-- Step 1: lookup -->
+                <div id="history-lookup-step">
+                    <p class="text-muted small mb-3">Enter a Jira URL or Jira ID to look up the task.</p>
+                    <div class="input-group">
+                        <input type="text" id="historyJiraInput" class="form-control"
+                               placeholder="https://yourorg.atlassian.net/browse/PROJ-123  or  PROJ-123" />
+                        <button class="btn btn-primary" id="historyLookupBtn" type="button">
+                            <i class="bi bi-search me-1"></i>Lookup
+                        </button>
+                    </div>
+                    <div id="history-lookup-error" class="text-danger small mt-2 d-none"></div>
+                    <div id="history-lookup-spinner" class="text-center py-3 d-none">
+                        <div class="spinner-border spinner-border-sm text-primary"></div>
+                        <span class="ms-2 small text-muted">Fetching from Jira…</span>
+                    </div>
+                </div>
+                <!-- Step 2: preview + date (hidden until lookup succeeds) -->
+                <div id="history-preview-step" class="d-none">
+                    <div class="card border-primary mb-3">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <span class="fw-bold" id="hist-prev-jiraId"></span>
+                            <span class="badge bg-secondary" id="hist-prev-status"></span>
+                        </div>
+                        <div class="card-body">
+                            <p class="mb-2 fw-semibold" id="hist-prev-title"></p>
+                            <div class="row g-2 small text-muted">
+                                <div class="col-6"><i class="bi bi-flag me-1"></i><strong>Priority:</strong> <span id="hist-prev-priority"></span></div>
+                                <div class="col-6"><i class="bi bi-tag me-1"></i><strong>Version:</strong> <span id="hist-prev-version"></span></div>
+                                <div class="col-12"><i class="bi bi-link-45deg me-1"></i><a id="hist-prev-url" href="#" target="_blank">Open in Jira</a></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Date</label>
+                        <input type="date" id="historyTaskDate" class="form-control" style="width:200px" />
+                        <div class="form-text text-muted">Past dates only — today is not selectable.</div>
+                    </div>
+                    <div id="addToHistoryError" class="text-danger small d-none"></div>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-success" id="confirmAddToHistoryBtn">
+                            <i class="bi bi-check-lg me-1"></i>Add to History
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" id="historyRelookupBtn">
+                            <i class="bi bi-arrow-left me-1"></i>Search Again
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -499,6 +637,18 @@ else
 @section Scripts {
 <script>
 const antiForgeryToken = '@Html.AntiForgeryToken()'.match(/value="([^"]+)"/)?.[1] ?? '';
+
+// ── Init bell badge from current page state ─────────────────────
+(function () {
+    const initialNewCount = @Model.Tasks.Count(t => t.IsNew);
+    if (typeof window.notifUpdateBell === 'function') window.notifUpdateBell(initialNewCount);
+    else {
+        // Layout script may not have run yet; retry once DOM is ready
+        document.addEventListener('DOMContentLoaded', () => {
+            if (typeof window.notifUpdateBell === 'function') window.notifUpdateBell(initialNewCount);
+        });
+    }
+})();
 
 // ── Column sorting for My Open Tasks table ──────────────────────
 (function () {
@@ -673,10 +823,27 @@ reorderTaskRows();
 })();
 
 document.querySelectorAll('.task-select-checkbox').forEach(el => {
-    el.addEventListener('change', () => {
+    el.addEventListener('change', async () => {
         const row = el.closest('tr');
         row.classList.toggle('row-selected', el.checked);
         saveRow(el.dataset.taskId);
+
+        // Acknowledge new task when user selects it
+        if (el.checked && row.dataset.isNew === 'true') {
+            row.dataset.isNew = 'false';
+            row.classList.remove('task-new');
+            row.querySelectorAll('.task-new-badge').forEach(b => b.remove());
+            try {
+                await fetch('/Tasks/AcknowledgeNewTask/' + el.dataset.taskId, {
+                    method: 'POST',
+                    headers: { 'RequestVerificationToken': antiForgeryToken }
+                });
+            } catch {}
+            // Update bell badge
+            const remaining = document.querySelectorAll('.task-new').length;
+            if (typeof window.notifUpdateBell === 'function') window.notifUpdateBell(remaining);
+        }
+
         reorderTaskRows();
     });
 });
@@ -692,7 +859,7 @@ document.querySelectorAll('.copy-btn').forEach(btn => {
 
 document.querySelectorAll('.jira-select-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-        const link = btn.closest('div').querySelector('.jira-title-text');
+        const link = btn.closest('tr').querySelector('.jira-title-text');
         const range = document.createRange();
         range.selectNodeContents(link);
         const sel = window.getSelection();
@@ -706,8 +873,9 @@ document.querySelectorAll('.jira-select-btn').forEach(btn => {
 let lookedUpIssue = null;
 
 const addTaskModal = document.getElementById('addTaskModal');
-addTaskModal?.addEventListener('hidden.bs.modal', () => {
-    resetAddModal();
+addTaskModal?.addEventListener('hidden.bs.modal', () => { resetAddModal(); });
+addTaskModal?.addEventListener('shown.bs.modal', () => {
+    document.getElementById('jiraInput')?.focus();
 });
 
 function resetAddModal() {
@@ -843,6 +1011,14 @@ document.querySelectorAll('.edit-task-btn').forEach(btn => {
         }
     });
 });
+
+// ── Helper: update Hrs/Min cells in the history table ───────────
+function updateHistoryRow(taskId, date, logH, logM) {
+    document.querySelectorAll(`.log-hrs-cell[data-task-id="${taskId}"][data-date="${date}"]`)
+        .forEach(cell => { cell.textContent = logH; });
+    document.querySelectorAll(`.log-mins-cell[data-task-id="${taskId}"][data-date="${date}"]`)
+        .forEach(cell => { cell.textContent = logM; });
+}
 
 // Reset modal title when closed
 document.getElementById('editTaskModal').addEventListener('hidden.bs.modal', () => {
@@ -1126,6 +1302,8 @@ function wireEditModalForms(container, taskId) {
                     body: JSON.stringify(payload)
                 });
                 if (resp.ok) {
+                    const data = await resp.json();
+                    updateHistoryRow(taskId, data.date, data.logH, data.logM);
                     // Reload partial to reflect changes
                     const refreshResp = await fetch(`/Tasks/EditPartial/${taskId}`);
                     if (refreshResp.ok) {
@@ -1149,6 +1327,8 @@ function wireEditModalForms(container, taskId) {
                     headers: { 'RequestVerificationToken': antiForgeryToken }
                 });
                 if (resp.ok) {
+                    const data = await resp.json();
+                    updateHistoryRow(taskId, data.date, data.logH, data.logM);
                     container.querySelector(`#log-${logId}`)?.remove();
                     const list = container.querySelector('#logHistoryList');
                     if (list && !list.querySelector('[id^="log-"]')) {
@@ -1183,16 +1363,7 @@ function wireEditModalForms(container, taskId) {
             });
             if (resp.ok) {
                 const data = await resp.json();
-                // Update Hrs/Min cells in the history table for this task's date
-                const tableRow = document.querySelector(
-                    `tr[data-task-id="${taskId}"][data-date="${data.date}"]`
-                );
-                if (tableRow) {
-                    const hrsCell = tableRow.querySelector('[data-log-hrs]');
-                    const minsCell = tableRow.querySelector('[data-log-mins]');
-                    if (hrsCell) hrsCell.textContent = data.logH;
-                    if (minsCell) minsCell.textContent = data.logM;
-                }
+                updateHistoryRow(taskId, data.date, data.logH, data.logM);
                 // Reload the partial to show new log
                 const refreshResp = await fetch(`/Tasks/EditPartial/${taskId}`);
                 if (refreshResp.ok) {
@@ -1219,11 +1390,12 @@ function wireEditModalForms(container, taskId) {
     refreshJiraWorklogBtn?.addEventListener('click', async () => {
         refreshJiraWorklogBtn.disabled = true;
         const tid = refreshJiraWorklogBtn.dataset.taskId;
+        const taskDate = refreshJiraWorklogBtn.dataset.taskDate || null;
         try {
             const resp = await fetch('/Tasks/ImportJiraWorklogs', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
-                body: JSON.stringify({ taskId: parseInt(tid) })
+                body: JSON.stringify({ taskId: parseInt(tid), date: taskDate })
             });
             const data = await resp.json();
             if (!resp.ok) {
@@ -1231,17 +1403,8 @@ function wireEditModalForms(container, taskId) {
                 refreshJiraWorklogBtn.disabled = false;
                 return;
             }
-            // Update Hrs/Min cells in the history table for this task's date
             if (data.added > 0) {
-                const histRow = document.querySelector(
-                    `#recentAccordion tr[data-task-id="${tid}"][data-date="${data.date}"]`
-                );
-                if (histRow) {
-                    const hrsCell = histRow.querySelector('[data-log-hrs]');
-                    const minsCell = histRow.querySelector('[data-log-mins]');
-                    if (hrsCell) hrsCell.textContent = data.logH;
-                    if (minsCell) minsCell.textContent = data.logM;
-                }
+                updateHistoryRow(tid, data.date, data.logH, data.logM);
             }
             // Reload modal to show newly imported logs
             const reloadResp = await fetch(`/Tasks/EditPartial/${tid}`);
@@ -1307,30 +1470,12 @@ searchInput?.addEventListener('input', () => applySearch(searchInput.value));
 searchClear?.addEventListener('click', () => { searchInput.value = ''; applySearch(''); });
 
 // ── Copy task description ────────────────────────────────────
-function buildTaskDesc(btn, extraDesc) {
-    const jiraId = btn.dataset.jiraId;
-    const title = btn.dataset.title;
-    const jiraUrl = btn.dataset.jiraUrl;
-    let text = `${jiraId} – ${title}\n${jiraUrl}`;
-    if (extraDesc) text += `\n${extraDesc}`;
-    return text;
-}
 document.querySelectorAll('.copy-task-desc-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
         const orig = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<i class="bi bi-hourglass-split"></i>';
         try {
-            const taskId = btn.dataset.taskId;
-            let extraDesc = '';
-            if (taskId) {
-                const resp = await fetch(`/Tasks/GetTodayDescription?taskId=${taskId}`);
-                if (resp.ok) {
-                    const data = await resp.json();
-                    if (data.lines?.length) extraDesc = data.lines.join('\n');
-                }
-            }
-            const text = buildTaskDesc(btn, extraDesc || undefined);
+            const text = `${btn.dataset.jiraId} – ${btn.dataset.title}\n${btn.dataset.jiraUrl}`;
             await navigator.clipboard.writeText(text);
             btn.innerHTML = '<i class="bi bi-clipboard-check"></i>';
         } catch {
@@ -1400,6 +1545,178 @@ document.getElementById('quickLogSaveBtn')?.addEventListener('click', async () =
         if (!resp.ok) { errEl.textContent = 'Failed to save log.'; errEl.classList.remove('d-none'); return; }
         bootstrap.Modal.getInstance(document.getElementById('quickLogModal'))?.hide();
     } catch { errEl.textContent = 'Network error.'; errEl.classList.remove('d-none'); }
+});
+
+// ── Add to History modal ─────────────────────────────────────
+let historyLookedUpIssue = null;
+
+function resetHistoryModal() {
+    historyLookedUpIssue = null;
+    document.getElementById('historyJiraInput').value = '';
+    document.getElementById('history-lookup-error').classList.add('d-none');
+    document.getElementById('history-lookup-spinner').classList.add('d-none');
+    document.getElementById('history-lookup-step').classList.remove('d-none');
+    document.getElementById('history-preview-step').classList.add('d-none');
+    document.getElementById('addToHistoryError').classList.add('d-none');
+    const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+    document.getElementById('historyTaskDate').max = yesterday;
+    document.getElementById('historyTaskDate').value = yesterday;
+}
+
+document.getElementById('addToHistoryBtn')?.addEventListener('click', () => {
+    resetHistoryModal();
+    new bootstrap.Modal(document.getElementById('addToHistoryModal')).show();
+});
+
+document.getElementById('addToHistoryModal')?.addEventListener('shown.bs.modal', () => {
+    document.getElementById('historyJiraInput')?.focus();
+});
+
+document.getElementById('addToHistoryModal')?.addEventListener('hidden.bs.modal', resetHistoryModal);
+
+document.getElementById('historyRelookupBtn')?.addEventListener('click', () => {
+    document.getElementById('history-preview-step').classList.add('d-none');
+    document.getElementById('history-lookup-step').classList.remove('d-none');
+    document.getElementById('history-lookup-error').classList.add('d-none');
+    document.getElementById('historyJiraInput').focus();
+});
+
+document.getElementById('historyLookupBtn')?.addEventListener('click', doHistoryLookup);
+document.getElementById('historyJiraInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') doHistoryLookup(); });
+
+async function doHistoryLookup() {
+    const input = document.getElementById('historyJiraInput').value.trim();
+    if (!input) return;
+    const errEl = document.getElementById('history-lookup-error');
+    const spinner = document.getElementById('history-lookup-spinner');
+    errEl.classList.add('d-none');
+    spinner.classList.remove('d-none');
+    document.getElementById('historyLookupBtn').disabled = true;
+    try {
+        const resp = await fetch(`/Tasks/LookupJira?input=${encodeURIComponent(input)}`);
+        const data = await resp.json();
+        if (!resp.ok) { errEl.textContent = data.error ?? 'Lookup failed.'; errEl.classList.remove('d-none'); return; }
+        historyLookedUpIssue = data;
+        document.getElementById('hist-prev-jiraId').textContent = data.jiraId;
+        document.getElementById('hist-prev-status').textContent = data.jiraStatus || '—';
+        document.getElementById('hist-prev-title').textContent = data.title;
+        document.getElementById('hist-prev-priority').textContent = data.priority || '—';
+        document.getElementById('hist-prev-version').textContent = data.fixVersion || '—';
+        const urlEl = document.getElementById('hist-prev-url');
+        urlEl.href = data.jiraUrl; urlEl.textContent = data.jiraUrl;
+        document.getElementById('history-lookup-step').classList.add('d-none');
+        document.getElementById('history-preview-step').classList.remove('d-none');
+    } catch { errEl.textContent = 'Network error. Please try again.'; errEl.classList.remove('d-none'); }
+    finally { spinner.classList.add('d-none'); document.getElementById('historyLookupBtn').disabled = false; }
+}
+
+document.getElementById('confirmAddToHistoryBtn')?.addEventListener('click', async () => {
+    if (!historyLookedUpIssue) return;
+    const date = document.getElementById('historyTaskDate').value;
+    const errEl = document.getElementById('addToHistoryError');
+    errEl.classList.add('d-none');
+    if (!date) { errEl.textContent = 'Please select a date.'; errEl.classList.remove('d-none'); return; }
+
+    const btn = document.getElementById('confirmAddToHistoryBtn');
+    btn.disabled = true;
+    try {
+        const resp = await fetch('/Tasks/AddToHistory', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+            body: JSON.stringify({ jiraId: historyLookedUpIssue.jiraId, date })
+        });
+        const data = await resp.json();
+        if (!resp.ok) { errEl.textContent = data.error ?? 'Failed to add task.'; errEl.classList.remove('d-none'); return; }
+
+        if (data.taskId) {
+            await fetch('/Tasks/ImportJiraWorklogs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': antiForgeryToken },
+                body: JSON.stringify({ taskId: data.taskId, date })
+            }).catch(() => {});
+        }
+
+        bootstrap.Modal.getInstance(document.getElementById('addToHistoryModal'))?.hide();
+        window.location.reload();
+    } catch { errEl.textContent = 'Network error.'; errEl.classList.remove('d-none'); }
+    finally { btn.disabled = false; }
+});
+
+// ── Sync Jira (AJAX, toast feedback) ─────────────────────────
+document.getElementById('syncJiraBtn')?.addEventListener('click', async function () {
+    const btn = this;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Syncing…';
+    try {
+        const resp = await fetch('/Tasks/SyncAjax', {
+            method: 'POST',
+            headers: { 'RequestVerificationToken': antiForgeryToken }
+        });
+        const data = await resp.json().catch(() => ({}));
+        const container = document.getElementById('notifToastContainer');
+        if (container) {
+            const el = document.createElement('div');
+            el.className = 'toast align-items-center border-0 text-white';
+            el.setAttribute('role', 'status');
+            if (resp.ok) {
+                el.style.cssText = 'background:#1e3a5f;';
+                el.innerHTML = `<div class="d-flex"><div class="toast-body"><i class="bi bi-arrow-clockwise me-2 opacity-75"></i>Synced ${data.synced ?? 0} tasks from Jira.</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
+            } else {
+                el.style.cssText = 'background:#7f1d1d;';
+                el.innerHTML = `<div class="d-flex"><div class="toast-body"><i class="bi bi-exclamation-triangle me-2 opacity-75"></i>${data.error ?? 'Sync failed.'}</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
+            }
+            container.appendChild(el);
+            new bootstrap.Toast(el, { delay: 5000 }).show();
+            el.addEventListener('hidden.bs.toast', () => el.remove());
+        }
+        if (resp.ok) window.location.reload();
+    } catch {
+        alert('Sync failed. Please try again.');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>Sync Jira';
+    }
+});
+
+// ── AJAX Delete (no page reload) ─────────────────────────────
+function showDeleteToast(label) {
+    const container = document.getElementById('notifToastContainer');
+    if (!container) return;
+    const el = document.createElement('div');
+    el.className = 'toast align-items-center border-0 text-white';
+    el.style.cssText = 'background:#374151;';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `
+        <div class="d-flex">
+            <div class="toast-body"><i class="bi bi-trash me-2 opacity-75"></i>${label} removed.</div>
+            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>`;
+    container.appendChild(el);
+    new bootstrap.Toast(el, { delay: 5000 }).show();
+    el.addEventListener('hidden.bs.toast', () => el.remove());
+}
+
+document.addEventListener('click', async e => {
+    const btn = e.target.closest('.ajax-delete-btn');
+    if (!btn) return;
+    if (!confirm('Remove this task?')) return;
+    const taskId = btn.dataset.taskId;
+    const label = btn.dataset.taskLabel || 'Task';
+    btn.disabled = true;
+    try {
+        const resp = await fetch(`/Tasks/DeleteAjax/${taskId}`, {
+            method: 'POST',
+            headers: { 'RequestVerificationToken': antiForgeryToken }
+        });
+        if (!resp.ok) { btn.disabled = false; return; }
+        const row = btn.closest('tr');
+        if (row) {
+            row.style.transition = 'opacity 0.3s';
+            row.style.opacity = '0';
+            setTimeout(() => row.remove(), 300);
+        }
+        showDeleteToast(label);
+    } catch { btn.disabled = false; }
 });
 
 // ── Review Requested PRs ─────────────────────────────────────

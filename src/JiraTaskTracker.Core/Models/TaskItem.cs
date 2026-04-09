@@ -21,6 +21,7 @@ public sealed class TaskItem
     public string Notes { get; set; } = string.Empty;
     public string IssueType { get; set; } = string.Empty;  // Bug, Story, Task, etc.
     public bool IsAssignedToMe { get; set; } = true;
+    public bool IsNew { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? DueDate { get; set; }

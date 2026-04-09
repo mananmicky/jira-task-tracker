@@ -26,23 +26,58 @@ public sealed class TasksController(
         int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     // GET /Tasks
-    public async Task<IActionResult> Index(int historyPage = 1)
+    public async Task<IActionResult> Index()
     {
-        historyPage = Math.Max(1, historyPage);
         var today = DateTime.Today;
 
         // Auto-reset selections from previous days so yesterday's tasks
         // appear in history but are not pre-checked for today.
+        // Use SelectedAt (not TaskDate) so re-selected historical tasks — which keep
+        // their original TaskDate — are not wiped out on the same day they are selected.
         var stale = await db.Tasks
             .Where(t => t.UserId == CurrentUserId
                      && t.IsSelectedForToday
-                     && t.TaskDate != null
-                     && t.TaskDate.Value.Date < today)
+                     && t.SelectedAt != null
+                     && t.SelectedAt.Value.Date < today)
             .ToListAsync();
         if (stale.Count > 0)
         {
             foreach (var t in stale) t.IsSelectedForToday = false;
             await db.SaveChangesAsync();
+
+            {
+                // Preserve task-row time (TimeHours/TimeMinutes) as a TaskLog so it
+                // shows correctly in history. Only create one if no log exists yet for
+                // that date — avoids duplicating Jira-imported entries.
+                foreach (var t in stale.Where(x => x.TaskDate.HasValue && (x.TimeHours > 0 || x.TimeMinutes > 0)))
+                {
+                    var taskDate = t.TaskDate!.Value.Date;
+                    var hasLog = await db.TaskLogs
+                        .AnyAsync(l => l.TaskItemId == t.Id && l.LogDate.Date == taskDate);
+                    if (!hasLog)
+                    {
+                        await taskLogRepository.CreateAsync(new JiraTaskTracker.Core.Models.TaskLog
+                        {
+                            TaskItemId = t.Id,
+                            Note = string.Empty,
+                            WorkDone = string.Empty,
+                            TimeHours = t.TimeHours,
+                            TimeMinutes = t.TimeMinutes,
+                            LogDate = taskDate
+                        });
+                    }
+                }
+
+                // Auto-import Jira worklogs for tasks that just moved to history.
+                var currentUser = await userRepository.GetByIdAsync(CurrentUserId);
+                if (currentUser != null &&
+                    !string.IsNullOrEmpty(currentUser.JiraBaseUrl) &&
+                    !string.IsNullOrEmpty(currentUser.JiraApiToken))
+                {
+                    foreach (var t in stale.Where(x => x.TaskDate.HasValue))
+                        await AutoImportWorklogsAsync(t.Id, t.JiraId, t.TaskDate!.Value.Date, currentUser);
+                }
+            }
         }
 
         // Auto-sync on first visit of the day (no successful sync yet today)
@@ -64,37 +99,67 @@ public sealed class TasksController(
 
         var tasks = await taskRepository.GetTodayTasksAsync(CurrentUserId);
 
-        // Page N: days [-(page*6)] to [-(page*6 - 5)]  (each page = 6 days)
-        var recentTo   = today.AddDays(-(historyPage * 6 - 5));   // e.g. page1 → -1, page2 → -7
-        var recentFrom = today.AddDays(-(historyPage * 6));        // e.g. page1 → -6, page2 → -12
-        var recentTasks = await taskRepository.GetRecentTasksAsync(CurrentUserId, recentFrom, recentTo);
-        var recentGroups = recentTasks
-            .GroupBy(t => t.TaskDate!.Value.Date)
-            .OrderByDescending(g => g.Key)
-            .Select(g => (Date: g.Key, Tasks: (IReadOnlyList<TaskItem>)g.ToList()))
-            .ToList();
+        // Show the past 7 calendar days (covers a full work week including last Friday).
+        var recentTo   = today.AddDays(-1);
+        var recentFrom = today.AddDays(-7);
 
-        var hasOlder = await taskRepository.HasTasksBeforeAsync(CurrentUserId, recentFrom);
+        // Collect task IDs that have logs in range (primary) or TaskDate in range (fallback).
+        var taskIdsFromLogs = await db.TaskLogs
+            .Where(l => l.LogDate.Date >= recentFrom.Date && l.LogDate.Date <= recentTo.Date
+                     && l.TaskItem.UserId == CurrentUserId)
+            .Select(l => l.TaskItemId)
+            .Distinct()
+            .ToListAsync();
+
+        var taskIdsFromDate = await db.Tasks
+            .Where(t => t.UserId == CurrentUserId
+                     && t.TaskDate != null
+                     && t.TaskDate.Value.Date >= recentFrom.Date
+                     && t.TaskDate.Value.Date <= recentTo.Date)
+            .Select(t => t.Id)
+            .ToListAsync();
+
+        var allTaskIds = taskIdsFromLogs.Union(taskIdsFromDate).ToList();
+
+        var allRecentTasks = await db.Tasks
+            .Include(t => t.Project)
+            .Include(t => t.TaskLogs)
+            .Where(t => allTaskIds.Contains(t.Id))
+            .AsNoTracking()
+            .ToListAsync();
+
+        // Group per calendar day: a task appears on each day it has logs (or its TaskDate).
+        var recentGroups = Enumerable.Range(1, 7)
+            .Select(d => today.AddDays(-d).Date)
+            .Select(date => (
+                Date: date,
+                Tasks: (IReadOnlyList<TaskItem>)allRecentTasks
+                    .Where(t => t.TaskLogs.Any(l => l.LogDate.Date == date)
+                             || (t.TaskDate?.Date == date && !t.TaskLogs.Any(l => l.LogDate.Date == date)))
+                    .OrderBy(t => t.SortOrder == null ? int.MaxValue : t.SortOrder)
+                    .ThenByDescending(t => t.Priority)
+                    .ToList()
+            ))
+            .Where(g => g.Tasks.Count > 0)
+            .ToList();
 
         return View(new TaskListViewModel
         {
             Tasks = tasks,
             DisplayDate = today,
             LastSyncedAt = lastSync,
-            RecentGroups = recentGroups,
-            HistoryPage = historyPage,
-            HasOlderHistory = hasOlder
+            RecentGroups = recentGroups
         });
     }
 
-    // POST /Tasks/Refresh
+    // POST /Tasks/SyncAjax
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Refresh()
+    public async Task<IActionResult> SyncAjax()
     {
-        var result = await syncService.RefreshStatusesAsync(CurrentUserId);
-        TempData[result.Success ? "Success" : "Error"] =
-            result.Success ? $"Refreshed status for {result.TasksSynced} tasks." : $"Refresh failed: {result.ErrorMessage}";
-        return RedirectToAction(nameof(Index));
+        var result = await syncService.SyncTodayTasksAsync(CurrentUserId, SyncTrigger.Manual);
+        if (!result.Success)
+            return BadRequest(new { error = result.ErrorMessage });
+        return Ok(new { synced = result.TasksSynced });
     }
 
     // GET /Tasks/Details/5
@@ -199,28 +264,77 @@ public sealed class TasksController(
         if (task is null || task.UserId != CurrentUserId) return NotFound();
 
         task.IsSelectedForToday = req.IsSelected;
-        if (req.IsSelected && task.SelectedAt is null) task.SelectedAt = DateTime.Now;
-        else if (!req.IsSelected) task.SelectedAt = null;
-        task.TaskDate = req.IsSelected ? DateTime.Today : null;
-        task.Priority = req.Priority;
-        task.TimeHours = req.TimeHours;
-        task.TimeMinutes = req.TimeMinutes;
-        if (req.Notes is not null) task.Notes = req.Notes;
+        if (req.IsSelected)
+        {
+            task.SelectedAt = DateTime.Now;
+            // Always stamp TaskDate to today so the task appears in today's history
+            // after the next-day stale reset. Tasks that have logs on older dates
+            // will still appear under those dates via TaskLogs; TaskDate just controls
+            // which day the task falls back to when no log exists for a given day.
+            task.TaskDate = DateTime.Today;
+            task.Priority = req.Priority;
+            task.TimeHours = req.TimeHours;
+            task.TimeMinutes = req.TimeMinutes;
+            if (req.Notes is not null) task.Notes = req.Notes;
+            // Assign next sort position so tasks stack in selection order (unless manually reordered)
+            if (task.SortOrder == null)
+            {
+                var maxOrder = await db.Tasks
+                    .Where(t => t.UserId == CurrentUserId && t.SortOrder != null)
+                    .MaxAsync(t => (int?)t.SortOrder) ?? 0;
+                task.SortOrder = maxOrder + 1;
+            }
+        }
+        else
+        {
+            task.SelectedAt = null;
+            task.SortOrder = null;
+            // Only clear TaskDate when removing a same-day selection.
+            // Past-day tasks keep their TaskDate so they remain in history.
+            if (task.TaskDate?.Date == DateTime.Today) task.TaskDate = null;
+        }
 
         await taskRepository.UpdateAsync(task);
         return Ok(new { success = true });
     }
 
-    // POST /Tasks/Delete/5
+    // POST /Tasks/Delete/5 — full-page fallback (kept for safety)
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(int id)
     {
+        await RemoveTaskAsync(id);
+        TempData["Success"] = "Task removed.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    // POST /Tasks/DeleteAjax/5 — AJAX: remove task without page reload
+    [HttpPost]
+    public async Task<IActionResult> DeleteAjax(int id)
+    {
         var task = await taskRepository.GetByIdAsync(id);
         if (task is null || task.UserId != CurrentUserId) return NotFound();
+        var label = $"{task.JiraId} – {task.Title}";
+        await RemoveTaskAsync(id);
+        return Ok(new { success = true, label });
+    }
+
+    private async Task RemoveTaskAsync(int id)
+    {
+        var task = await taskRepository.GetByIdAsync(id);
+        if (task is null || task.UserId != CurrentUserId) return;
+
+        // Has history date — deactivate instead of hard-delete so history entry is preserved
+        if (task.TaskDate.HasValue && task.TaskDate.Value.Date < DateTime.Today)
+        {
+            task.IsManualEntry = false;
+            task.IsAssignedToMe = false;
+            task.IsSelectedForToday = false;
+            task.SelectedAt = null;
+            await taskRepository.UpdateAsync(task);
+            return;
+        }
 
         await taskRepository.DeleteAsync(id);
-        TempData["Success"] = "Task deleted.";
-        return RedirectToAction(nameof(Index));
     }
 
     // GET /Tasks/LookupJira?input=PROJ-123 or ?input=https://.../browse/PROJ-123
@@ -258,12 +372,18 @@ public sealed class TasksController(
         var existing = await taskRepository.GetByJiraIdAsync(req.JiraId, CurrentUserId);
         if (existing is not null)
         {
-            // Task is visible (assigned or already manual) — truly a duplicate
-            if (existing.IsAssignedToMe || existing.IsManualEntry)
+            // Conflict only when the task is currently visible in the open list
+            bool isActiveManual = existing.IsManualEntry &&
+                (existing.TaskDate == null || existing.TaskDate.Value.Date >= DateTime.Today || existing.IsSelectedForToday);
+            if (existing.IsAssignedToMe || isActiveManual)
                 return Conflict(new { error = "This Jira task is already in your list." });
 
-            // Task exists in DB but is hidden (was unassigned from Jira) — re-activate it
+            // Task is not currently visible (past history entry or deactivated) — re-activate.
+            // Stamp TaskDate=Today so the task appears in today's history after the next-day stale reset.
             existing.IsManualEntry = true;
+            existing.IsSelectedForToday = true;
+            existing.SelectedAt = DateTime.Now;
+            existing.TaskDate = DateTime.Today;
             existing.JiraStatus = req.JiraStatus;
             existing.Title = req.Title;
             existing.JiraUrl = req.JiraUrl;
@@ -403,9 +523,9 @@ public sealed class TasksController(
         return Ok(new { success = true });
     }
 
-    // GET /Tasks/GetJiraWorklogs?taskId=5 — AJAX: fetch today's Jira worklogs
+    // GET /Tasks/GetJiraWorklogs?taskId=5&date=2026-03-27 — AJAX: fetch Jira worklogs for a given date
     [HttpGet]
-    public async Task<IActionResult> GetJiraWorklogs(int taskId)
+    public async Task<IActionResult> GetJiraWorklogs(int taskId, string? date = null)
     {
         var task = await taskRepository.GetByIdAsync(taskId);
         if (task is null || task.UserId != CurrentUserId) return NotFound();
@@ -416,10 +536,10 @@ public sealed class TasksController(
         if (string.IsNullOrEmpty(user.JiraBaseUrl) || string.IsNullOrEmpty(user.JiraApiToken))
             return BadRequest(new { error = "Jira is not configured." });
 
-        var today = DateTime.Today;
+        var targetDate = (DateTime.TryParse(date, out var parsedDate) ? parsedDate : DateTime.Today).Date;
         var worklogs = await jiraService.GetWorklogsAsync(task.JiraId, user);
         var todayLogs = worklogs
-            .Where(w => w.Started.Date == today &&
+            .Where(w => w.Started.Date == targetDate &&
                         (string.IsNullOrEmpty(user.JiraAccountId) || w.AuthorAccountId == user.JiraAccountId))
             .Select(w => new {
                 author = w.Author,
@@ -431,7 +551,7 @@ public sealed class TasksController(
         return Ok(todayLogs);
     }
 
-    // POST /Tasks/ImportJiraWorklogs — AJAX: save today's Jira worklogs to Work Log History (distinct)
+    // POST /Tasks/ImportJiraWorklogs — AJAX: save Jira worklogs for a given date to Work Log History
     [HttpPost]
     public async Task<IActionResult> ImportJiraWorklogs([FromBody] ImportJiraWorklogsRequest req)
     {
@@ -444,56 +564,65 @@ public sealed class TasksController(
         if (string.IsNullOrEmpty(user.JiraBaseUrl) || string.IsNullOrEmpty(user.JiraApiToken))
             return BadRequest(new { error = "Jira is not configured." });
 
-        var today = DateTime.Today;
-        var worklogs = await jiraService.GetWorklogsAsync(task.JiraId, user);
-        var todayLogs = worklogs
-            .Where(w => w.Started.Date == today &&
-                        (string.IsNullOrEmpty(user.JiraAccountId) || w.AuthorAccountId == user.JiraAccountId))
-            .ToList();
+        var targetDate = (DateTime.TryParse(req.Date, out var parsedDate) ? parsedDate : DateTime.Today).Date;
+        var (added, logH, logM) = await AutoImportWorklogsAsync(req.TaskId, task.JiraId, targetDate, user);
+        return Ok(new { added, logH, logM, date = targetDate.ToString("yyyy-MM-dd") });
+    }
 
-        if (todayLogs.Count == 0) return Ok(new { added = 0 });
-
-        var existingLogs = await db.TaskLogs
-            .Where(l => l.TaskItemId == req.TaskId && l.LogDate.Date == today)
-            .ToListAsync();
-
-        int added = 0;
-        foreach (var wl in todayLogs)
+    // Shared worklog import logic — pulls Jira worklogs for a task/date and saves new ones.
+    private async Task<(int added, int logH, int logM)> AutoImportWorklogsAsync(
+        int taskItemId, string jiraId, DateTime date, Core.Models.User user)
+    {
+        try
         {
-            var hours = wl.TimeSpentSeconds / 3600;
-            var minutes = (wl.TimeSpentSeconds % 3600) / 60;
-            var note = string.IsNullOrWhiteSpace(wl.Comment)
-                ? $"- [Jira] {wl.Author}"
-                : string.Join("\n", wl.Comment
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(line => line.TrimStart().StartsWith("- ") ? line.TrimStart() : $"- {line.Trim()}"));
+            var worklogs = await jiraService.GetWorklogsAsync(jiraId, user);
+            var dateLogs = worklogs
+                .Where(w => w.Started.Date == date &&
+                            (string.IsNullOrEmpty(user.JiraAccountId) || w.AuthorAccountId == user.JiraAccountId))
+                .ToList();
 
-            // Distinct: skip if same author-time-comment log already exists today
-            var isDuplicate = existingLogs.Any(l =>
-                l.TimeHours == hours && l.TimeMinutes == minutes && l.Note == note);
+            var existingLogs = await db.TaskLogs
+                .Where(l => l.TaskItemId == taskItemId && l.LogDate.Date == date)
+                .ToListAsync();
 
-            if (!isDuplicate)
+            int added = 0;
+            foreach (var wl in dateLogs)
             {
-                var log = new JiraTaskTracker.Core.Models.TaskLog
+                var hours = wl.TimeSpentSeconds / 3600;
+                var minutes = (wl.TimeSpentSeconds % 3600) / 60;
+                var note = string.IsNullOrWhiteSpace(wl.Comment)
+                    ? $"- [Jira] {wl.Author}"
+                    : string.Join("\n", wl.Comment
+                        .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(line => line.TrimStart().StartsWith("- ") ? line.TrimStart() : $"- {line.Trim()}"));
+
+                var isDuplicate = existingLogs.Any(l =>
+                    l.TimeHours == hours && l.TimeMinutes == minutes && l.Note == note);
+
+                if (!isDuplicate)
                 {
-                    TaskItemId = req.TaskId,
-                    Note = note,
-                    WorkDone = string.Empty,
-                    TimeHours = hours,
-                    TimeMinutes = minutes,
-                    LogDate = today
-                };
-                await taskLogRepository.CreateAsync(log);
-                existingLogs.Add(log);
-                added++;
+                    var log = new JiraTaskTracker.Core.Models.TaskLog
+                    {
+                        TaskItemId = taskItemId,
+                        Note = note,
+                        WorkDone = string.Empty,
+                        TimeHours = hours,
+                        TimeMinutes = minutes,
+                        LogDate = date
+                    };
+                    await taskLogRepository.CreateAsync(log);
+                    existingLogs.Add(log);
+                    added++;
+                }
             }
+
+            var totalMinutes = existingLogs.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
+            return (added, totalMinutes / 60, totalMinutes % 60);
         }
-
-        var totalMinutes = existingLogs.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
-        var logH = totalMinutes / 60;
-        var logM = totalMinutes % 60;
-
-        return Ok(new { added, logH, logM, date = today.ToString("yyyy-MM-dd") });
+        catch
+        {
+            return (0, 0, 0);
+        }
     }
 
     // GET /Tasks/GetJiraPRs?taskId=5 — AJAX: extract GitHub PR links from Jira comments
@@ -619,7 +748,12 @@ public sealed class TasksController(
         log.TimeMinutes = req.TimeMinutes;
 
         await taskLogRepository.UpdateAsync(log);
-        return Ok(new { success = true });
+
+        var allLogsAfterUpdate = await db.TaskLogs
+            .Where(l => l.TaskItemId == log.TaskItemId && l.LogDate.Date == log.LogDate.Date)
+            .ToListAsync();
+        var totalMin = allLogsAfterUpdate.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
+        return Ok(new { success = true, logH = totalMin / 60, logM = totalMin % 60, date = log.LogDate.ToString("yyyy-MM-dd"), taskItemId = log.TaskItemId });
     }
 
     // POST /Tasks/DeleteLog/5 — AJAX: delete a work log entry
@@ -631,8 +765,15 @@ public sealed class TasksController(
             .FirstOrDefaultAsync(l => l.Id == id);
         if (log is null || log.TaskItem.UserId != CurrentUserId) return NotFound();
 
+        var taskItemId = log.TaskItemId;
+        var logDate = log.LogDate;
         await taskLogRepository.DeleteAsync(id);
-        return Ok(new { success = true });
+
+        var remainingLogs = await db.TaskLogs
+            .Where(l => l.TaskItemId == taskItemId && l.LogDate.Date == logDate.Date)
+            .ToListAsync();
+        var totalMin = remainingLogs.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
+        return Ok(new { success = true, logH = totalMin / 60, logM = totalMin % 60, date = logDate.ToString("yyyy-MM-dd"), taskItemId });
     }
 
     // GET /Tasks/GetReviewRequestedPRs — AJAX: get PRs where the current user is a requested reviewer
@@ -773,6 +914,68 @@ public sealed class TasksController(
         return Ok(new { lines });
     }
 
+    // GET /Tasks/GetNewTasks — AJAX: return list of IsNew tasks for current user
+    [HttpGet]
+    public async Task<IActionResult> GetNewTasks()
+    {
+        var tasks = await db.Tasks
+            .Where(t => t.UserId == CurrentUserId && t.IsNew)
+            .Select(t => new { id = t.Id, jiraId = t.JiraId, title = t.Title, createdAt = t.CreatedAt })
+            .ToListAsync();
+        return Ok(tasks);
+    }
+
+    // GET /Tasks/GetRecentNotifications — AJAX: return 5 most recently added tasks for the bell dropdown.
+    // Acknowledges IsNew on the returned set so a page reload never re-triggers stale alerts.
+    [HttpGet]
+    public async Task<IActionResult> GetRecentNotifications()
+    {
+        var tasks = await db.Tasks
+            .Where(t => t.UserId == CurrentUserId)
+            .OrderByDescending(t => t.CreatedAt)
+            .Take(5)
+            .ToListAsync();
+
+        // Snapshot which tasks were new before clearing, so the UI can still badge them this open.
+        var newIds = tasks.Where(t => t.IsNew).Select(t => t.Id).ToHashSet();
+        if (newIds.Count > 0)
+        {
+            foreach (var t in tasks.Where(t => t.IsNew))
+                t.IsNew = false;
+            await db.SaveChangesAsync();
+        }
+
+        return Ok(tasks.Select(t => new
+        {
+            id       = t.Id,
+            jiraId   = t.JiraId,
+            title    = t.Title,
+            createdAt = t.CreatedAt,
+            isNew    = newIds.Contains(t.Id)
+        }));
+    }
+
+    // POST /Tasks/AcknowledgeNewTask/5 — AJAX: clear IsNew flag
+    [HttpPost]
+    public async Task<IActionResult> AcknowledgeNewTask(int id)
+    {
+        var task = await db.Tasks.FindAsync(id);
+        if (task is null || task.UserId != CurrentUserId) return NotFound();
+        task.IsNew = false;
+        await db.SaveChangesAsync();
+        return Ok(new { success = true });
+    }
+
+    // POST /Tasks/AcknowledgeAllNewTasks — AJAX: clear IsNew for all new tasks (called when bell is opened)
+    [HttpPost]
+    public async Task<IActionResult> AcknowledgeAllNewTasks()
+    {
+        await db.Tasks
+            .Where(t => t.UserId == CurrentUserId && t.IsNew)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsNew, false));
+        return Ok(new { success = true });
+    }
+
     // POST /Tasks/ReorderTasks
     [HttpPost]
     public async Task<IActionResult> ReorderTasks([FromBody] ReorderTasksRequest req)
@@ -780,6 +983,71 @@ public sealed class TasksController(
         if (req.TaskIds is null || req.TaskIds.Count == 0) return BadRequest();
         await taskRepository.ReorderTasksAsync(CurrentUserId, req.TaskIds);
         return Ok();
+    }
+
+    // GET /Tasks/SearchMy?q= — AJAX: search Jira issues for the "Add to History" picker
+    [HttpGet]
+    public async Task<IActionResult> SearchMy(string q)
+    {
+        if (string.IsNullOrWhiteSpace(q) || q.Length < 2) return Ok(Array.Empty<object>());
+
+        var user = await userRepository.GetByIdAsync(CurrentUserId);
+        if (user is null || string.IsNullOrEmpty(user.JiraBaseUrl) || string.IsNullOrEmpty(user.JiraApiToken))
+            return Ok(Array.Empty<object>());
+
+        var issues = await jiraService.SearchIssuesAsync(q, user);
+        return Ok(issues.Select(i => new { jiraId = i.Key, title = i.Summary, url = i.Url }));
+    }
+
+    // POST /Tasks/AddToHistory — AJAX: add a Jira issue to history for a past date
+    [HttpPost]
+    public async Task<IActionResult> AddToHistory([FromBody] AddToHistoryRequest req)
+    {
+        if (!DateTime.TryParse(req.Date, out var date) || date.Date >= DateTime.Today)
+            return BadRequest(new { error = "Date must be a past date." });
+
+        var user = await userRepository.GetByIdAsync(CurrentUserId);
+        if (user is null) return Unauthorized();
+
+        // Always fetch from Jira to get latest fields (IssueType, version, status, etc.)
+        var issue = await jiraService.GetIssueAsync(req.JiraId, user);
+        if (issue is null)
+            return BadRequest(new { error = $"Issue '{req.JiraId}' not found in Jira." });
+
+        var task = await taskRepository.GetByJiraIdAsync(req.JiraId, CurrentUserId);
+        if (task is null)
+        {
+            task = new TaskItem
+            {
+                UserId = CurrentUserId,
+                JiraId = issue.Key,
+                Title = issue.Summary,
+                JiraUrl = issue.Url,
+                JiraStatus = issue.Status,
+                Priority = MapPriority(issue.Priority),
+                BranchVersion = issue.FixVersion ?? string.Empty,
+                BranchName = issue.BranchName ?? string.Empty,
+                DueDate = issue.DueDate,
+                IssueType = issue.IssueType,
+                IsManualEntry = true
+            };
+            await taskRepository.CreateAsync(task);
+        }
+        else
+        {
+            // Refresh fields that may be missing or stale
+            task.Title = issue.Summary;
+            task.JiraStatus = issue.Status;
+            task.JiraUrl = issue.Url;
+            task.IssueType = issue.IssueType;
+            task.BranchVersion = issue.FixVersion ?? task.BranchVersion;
+            task.BranchName = issue.BranchName ?? task.BranchName;
+        }
+
+        task.TaskDate = date.Date;
+        task.IsManualEntry = true;
+        await taskRepository.UpdateAsync(task);
+        return Ok(new { success = true, taskId = task.Id });
     }
 }
 
@@ -809,7 +1077,7 @@ public sealed record AddLogModalRequest(
     int TimeMinutes,
     DateOnly? LogDate);
 
-public sealed record ImportJiraWorklogsRequest(int TaskId);
+public sealed record ImportJiraWorklogsRequest(int TaskId, string? Date);
 
 public sealed record SavePrLinksRequest(
     int TaskId,
@@ -828,3 +1096,4 @@ public sealed record AddManualPrLinkRequest(int TaskId, string Url);
 
 public sealed record QuickLogRequest(int TaskId, string? Description, int TimeHours, int TimeMinutes);
 public sealed record ReorderTasksRequest(List<int> TaskIds);
+public sealed record AddToHistoryRequest(string JiraId, string Date);

@@ -21,7 +21,7 @@ public sealed class JiraService(IHttpClientFactory httpClientFactory, ILogger<Ji
             : $"\"{user.JiraAccountId}\"";
 
         var jql = Uri.EscapeDataString(
-            $"assignee = {assignee} AND statusCategory != Done ORDER BY priority ASC, updated DESC");
+            $"assignee = {assignee} ORDER BY priority ASC, updated DESC");
 
         var response = await client.GetAsync(
             $"rest/api/3/search/jql?jql={jql}&maxResults=200&fields=summary,status,priority,fixVersions,issuetype", ct);
@@ -51,7 +51,7 @@ public sealed class JiraService(IHttpClientFactory httpClientFactory, ILogger<Ji
         {
             var client = CreateClient(user);
             var response = await client.GetAsync(
-                $"rest/api/3/issue/{jiraId}?fields=summary,status,priority,fixVersions", ct);
+                $"rest/api/3/issue/{jiraId}?fields=summary,status,priority,fixVersions,issuetype", ct);
             response.EnsureSuccessStatusCode();
 
             var json = await response.Content.ReadAsStringAsync(ct);
@@ -342,6 +342,47 @@ public sealed class JiraService(IHttpClientFactory httpClientFactory, ILogger<Ji
         if (node.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
             foreach (var child in content.EnumerateArray())
                 CollectAdfText(child, texts);
+    }
+
+    public async Task<IEnumerable<JiraIssueDto>> SearchIssuesAsync(string query, User user, CancellationToken ct = default)
+    {
+        try
+        {
+            var client = CreateClient(user);
+            var encoded = Uri.EscapeDataString(query);
+            var response = await client.GetAsync(
+                $"rest/api/3/issue/picker?query={encoded}&showSubTasks=true&showSubTaskParent=true", ct);
+            if (!response.IsSuccessStatusCode) return [];
+
+            var json = await response.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var results = new List<JiraIssueDto>();
+
+            if (!doc.RootElement.TryGetProperty("sections", out var sections)) return [];
+
+            foreach (var section in sections.EnumerateArray())
+            {
+                if (!section.TryGetProperty("issues", out var issues)) continue;
+                foreach (var issue in issues.EnumerateArray())
+                {
+                    var key = issue.TryGetProperty("key", out var k) ? k.GetString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrEmpty(key) || !seen.Add(key)) continue;
+
+                    var summary = issue.TryGetProperty("summaryText", out var s) ? s.GetString() ?? string.Empty : string.Empty;
+                    var url = $"{user.JiraBaseUrl.TrimEnd('/')}/browse/{key}";
+                    results.Add(new JiraIssueDto(key, key, summary, string.Empty, string.Empty, null, null, url, null));
+                }
+            }
+
+            return results;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to search Jira issues for query '{Query}'", query);
+            return [];
+        }
     }
 
     /// <summary>

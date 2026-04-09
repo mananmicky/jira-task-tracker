@@ -30,47 +30,48 @@
     <!-- ── Task Info ────────────────────────────────────────────── -->
     <div class="col-12">
         <div class="card shadow-sm">
-            <div class="card-header bg-primary text-white d-flex align-items-center gap-2 fs-6 fw-semibold py-3">
-                <i class="bi bi-info-circle"></i>
-                Task Details
+            <div class="card-header text-white d-flex align-items-center gap-2 fw-semibold py-2"
+                 style="background:linear-gradient(135deg,#4361ee,#2f44c4);">
+                <i class="bi bi-info-circle opacity-75"></i>
+                <span style="font-size:0.95rem;">Task Details</span>
             </div>
             <div class="card-body">
                 <!-- Key fields -->
                 <div class="d-flex flex-wrap gap-4 mb-3">
                     <div style="min-width:110px">
-                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">STATUS</div>
+                        <div class="section-label mb-1">STATUS</div>
                         <span class="badge status-badge @StatusClass(Model.Task.JiraStatus)" style="white-space:normal;">@Model.Task.JiraStatus</span>
                     </div>
                     <div style="min-width:100px">
-                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">PRIORITY</div>
+                        <div class="section-label mb-1">PRIORITY</div>
                         @{ var (pIcon, pColor, pLabel) = PriorityDisplay(Model.Task.Priority); }
-                        <span class="fw-semibold" style="color:@pColor; font-size:.9rem;">
+                        <span class="fw-semibold" style="color:@pColor; font-size:1rem;">
                             <i class="bi @pIcon me-1"></i>@pLabel
                         </span>
                     </div>
                     <div style="min-width:100px">
-                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">VERSION</div>
-                        <span style="font-size:.9rem;">@(string.IsNullOrEmpty(Model.Task.BranchVersion) ? "—" : Model.Task.BranchVersion)</span>
+                        <div class="section-label mb-1">VERSION</div>
+                        <span style="font-size:1rem;">@(string.IsNullOrEmpty(Model.Task.BranchVersion) ? "—" : Model.Task.BranchVersion)</span>
                     </div>
                     <div style="min-width:110px">
-                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">TOTAL TIME LOGGED</div>
+                        <div class="section-label mb-1">TOTAL TIME LOGGED</div>
                         @{
                             int totalMins = Model.Logs.Sum(l => l.TimeHours * 60 + l.TimeMinutes);
                             int totalH = totalMins / 60;
                             int totalM = totalMins % 60;
                         }
-                        <span class="fw-semibold" style="font-size:.9rem;">@totalH h @totalM m</span>
+                        <span class="fw-semibold" style="font-size:1rem;">@totalH h @totalM m</span>
                     </div>
                     <div style="min-width:100px">
-                        <div class="text-muted fw-semibold mb-1" style="font-size:.85rem;">DUE DATE</div>
-                        <span style="font-size:.9rem;">@(Model.Task.DueDate?.ToString("MM/dd/yyyy") ?? "—")</span>
+                        <div class="section-label mb-1">DUE DATE</div>
+                        <span style="font-size:1rem;">@(Model.Task.DueDate?.ToString("MM/dd/yyyy") ?? "—")</span>
                     </div>
                 </div>
 
                 @if (!string.IsNullOrEmpty(Model.Task.BranchName))
                 {
                     <hr class="my-2" />
-                    <div class="fw-semibold mb-2" style="font-size:.85rem;">GIT BRANCH</div>
+                    <div class="section-label mb-2">GIT BRANCH</div>
                     <div class="d-flex gap-2 align-items-center">
                         <code class="fs-6 flex-grow-1 text-break">@Model.Task.BranchName</code>
                         <button class="btn btn-sm btn-outline-secondary copy-btn"
@@ -88,16 +89,16 @@
                     <!-- ── Pull Requests from Jira Comments ───────── -->
                     <hr class="my-3" />
                     <div class="d-flex justify-content-between align-items-center mb-2">
-                        <div class="fw-semibold" style="font-size:.85rem;">
-                            <i class="bi bi-git me-1 text-primary"></i>PULL REQUESTS FROM JIRA COMMENTS
+                        <div class="section-label d-flex align-items-center gap-2">
+                            <i class="bi bi-git text-primary"></i>PULL REQUESTS
                             @if (Model.PrLinks.Any())
                             {
-                                <span class="badge bg-secondary ms-1">@Model.PrLinks.Count</span>
+                                <span class="badge rounded-pill" style="background:#e8edff;color:#3451d1;font-size:0.8rem;">@Model.PrLinks.Count</span>
                             }
                         </div>
                         <button class="btn btn-outline-secondary btn-sm" id="jiraPrBtn" data-task-id="@Model.Task.Id"
                                 title="Scan Jira comments for new PR links and save them">
-                            <i class="bi bi-arrow-clockwise me-1"></i>Refresh from Jira
+                            <i class="bi bi-arrow-clockwise me-1"></i>Sync Jira
                         </button>
                     </div>
                     <div id="jiraPrBody">
@@ -119,11 +120,11 @@
                                                 <div class="fw-semibold fs-6">
                                                     <a href="@link.Url" target="_blank" class="text-decoration-none">
                                                         @link.RepoName <span class="text-muted">#@link.PrNumber</span>
-                                                        <i class="bi bi-box-arrow-up-right ms-1 text-muted" style="font-size:.8rem;"></i>
+                                                        <i class="bi bi-box-arrow-up-right ms-1 text-muted" style="font-size:.88rem;"></i>
                                                     </a>
                                                 </div>
-                                                <div class="text-truncate text-muted" title="@link.Url" style="font-size:.8rem;">@link.Url</div>
-                                                <div class="text-muted" style="font-size:.8rem;">
+                                                <div class="text-truncate text-muted" title="@link.Url" style="font-size:.88rem;">@link.Url</div>
+                                                <div class="text-muted" style="font-size:.88rem;">
                                                     @if (link.PrCreatedAt.HasValue)
                                                     {
                                                         <i class="bi bi-calendar3 me-1"></i>@link.PrCreatedAt.Value.ToLocalTime().ToString("MM/dd/yyyy HH:mm")
@@ -165,8 +166,8 @@
     <!-- ── Add Work Log ─────────────────────────────────────────── -->
     <div class="col-md-6">
         <div class="card shadow-sm">
-            <div class="card-header fw-semibold fs-6 bg-success text-white py-3">
-                <i class="bi bi-journal-plus me-2"></i>Add Work Log
+            <div class="card-header fw-semibold text-white py-2" style="background:linear-gradient(135deg,#0f9b58,#0a7a46);">
+                <i class="bi bi-journal-plus me-2 opacity-75"></i>Add Work Log
             </div>
             <div class="card-body">
                 <form id="modalLogForm" novalidate>
@@ -206,10 +207,12 @@
     <!-- ── Work Log History ─────────────────────────────────────── -->
     <div class="col-md-6">
         <div class="card shadow-sm">
-            <div class="card-header fw-semibold fs-6 py-3 d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-clock-history me-2"></i>Work Log History</span>
-                <button class="btn btn-outline-secondary btn-sm" id="refreshJiraWorklogBtn" data-task-id="@Model.Task.Id">
-                    <i class="bi bi-arrow-clockwise me-1"></i>Refresh from Jira
+            <div class="card-header fw-semibold py-2 d-flex justify-content-between align-items-center">
+                <span style="font-size:0.95rem;"><i class="bi bi-clock-history me-2 text-muted"></i>Work Log History</span>
+                <button class="btn btn-outline-secondary btn-sm" id="refreshJiraWorklogBtn"
+                        data-task-id="@Model.Task.Id"
+                        data-task-date="@Model.Task.TaskDate?.ToString("yyyy-MM-dd")">
+                    <i class="bi bi-arrow-clockwise me-1"></i>Sync Jira
                 </button>
             </div>
             <div class="card-body p-0" style="max-height:420px; overflow-y:auto;">
@@ -283,7 +286,9 @@
                 }
             </div>
             <div id="jiraWorklogSection" class="d-none p-3 border-top">
-                <div class="fw-semibold mb-2 text-muted" style="font-size:.85rem;">TODAY'S JIRA WORKLOGS</div>
+                <div class="section-label mb-2">
+                    JIRA WORKLOGS — @(Model.Task.TaskDate?.ToString("MMM d, yyyy") ?? DateTime.Today.ToString("MMM d, yyyy"))
+                </div>
                 <div id="jiraWorklogContent"></div>
             </div>
         </div>

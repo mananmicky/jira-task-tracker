@@ -14,7 +14,11 @@ public sealed class TaskRepository(AppDbContext db) : ITaskRepository
             .Include(t => t.Project)
             .Where(t => t.UserId == userId
                      && !DoneStatuses.Contains(t.JiraStatus.ToLower())
-                     && (t.IsAssignedToMe || t.IsManualEntry))
+                     && (t.IsAssignedToMe || t.IsManualEntry)
+                     && (t.IsAssignedToMe
+                         || t.TaskDate == null
+                         || t.TaskDate.Value.Date >= DateTime.Today
+                         || t.IsSelectedForToday))
             .OrderBy(t => t.SortOrder == null ? int.MaxValue : t.SortOrder)
             .ThenByDescending(t => t.IsSelectedForToday)
             .ThenBy(t => t.IsSelectedForToday ? (t.SelectedAt ?? DateTime.MaxValue) : DateTime.MaxValue)
@@ -121,11 +125,15 @@ public sealed class TaskRepository(AppDbContext db) : ITaskRepository
             {
                 incoming.UserId = userId;
                 incoming.IsAssignedToMe = true;
+                // Only flag as new if the task is actively open — done/closed tasks
+                // imported for the first time (e.g. after a JQL filter change) are not
+                // actionable new assignments and should not trigger a notification.
+                incoming.IsNew = !DoneStatuses.Contains(incoming.JiraStatus.ToLower());
                 incoming.CreatedAt = DateTime.UtcNow;
                 incoming.UpdatedAt = DateTime.UtcNow;
                 db.Tasks.Add(incoming);
             }
-            else
+            else if (!existing.IsSelectedForToday)
             {
                 existing.JiraStatus = incoming.JiraStatus;
                 existing.Title = incoming.Title;
@@ -138,13 +146,24 @@ public sealed class TaskRepository(AppDbContext db) : ITaskRepository
                 existing.UpdatedAt = DateTime.UtcNow;
                 db.Tasks.Update(existing);
             }
+            else
+            {
+                // Task is currently selected — only update display fields; preserve all workflow state.
+                existing.JiraStatus = incoming.JiraStatus;
+                existing.Title = incoming.Title;
+                existing.BranchVersion = incoming.BranchVersion;
+                existing.IsAssignedToMe = true;
+                existing.UpdatedAt = DateTime.UtcNow;
+                db.Tasks.Update(existing);
+            }
         }
 
-        // Mark tasks no longer returned by Jira (unassigned or reassigned away)
+        // Mark tasks no longer returned by Jira (unassigned or reassigned away).
+        // Skip tasks selected for today — user may have completed them and Jira moved them away mid-day.
         var staleIds = await db.Tasks
             .Where(t => t.UserId == userId
                      && t.IsAssignedToMe
-                     && !t.IsManualEntry
+                     && !t.IsSelectedForToday
                      && !syncedJiraIds.Contains(t.JiraId))
             .Select(t => t.JiraId)
             .ToListAsync(ct);
